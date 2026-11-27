@@ -12,8 +12,9 @@ import {
 } from "@/lib/db/schema";
 import { and, eq, gte, inArray, isNull, like, or, sql, desc } from "drizzle-orm";
 import { randomBytes } from "crypto";
-import { signPosterUrl } from "@/lib/s3";
-import { importPosterFromUrl, PosterImportError } from "@/lib/images";
+import { DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { BUCKET_NAME, s3, signPosterUrl } from "@/lib/s3";
+import { importPosterFromUrl, isOwnStorageUrl, PosterImportError } from "@/lib/images";
 import { storageKey } from "@/lib/storage-url";
 import { isCalendarDate } from "@/lib/dates";
 import { getPollData } from "@/lib/poll";
@@ -131,6 +132,39 @@ async function importImage(rawUrl: string) {
     return imported;
   }
   throw new ServiceError("That image cannot be reused here; upload it again", 400);
+}
+
+/**
+ * Remove the bucket objects of deleted admission tickets once nothing points
+ * at them any more. Left behind, a deleted ticket photo stays in the bucket
+ * and its key stops being blocked by importImage (no ticket row has it), so
+ * anyone who once saw the ticket could make it a poster for every member.
+ * Keys still used by another ticket, poster or backdrop are kept. Failures
+ * are logged and never undo the deletion itself.
+ */
+async function discardTicketImages(imageUrls: Array<string | null | undefined>) {
+  if (!BUCKET_NAME) return;
+  const keys = new Set<string>();
+  for (const url of imageUrls) {
+    if (!isOwnStorageUrl(url)) continue;
+    const key = storageKey(url);
+    if (key) keys.add(key);
+  }
+  if (keys.size === 0) return;
+  const tickets = await db.select({ imageUrl: filmTickets.imageUrl }).from(filmTickets);
+  const shown = await db.select({ posterUrl: films.posterUrl, backdropUrl: films.backdropUrl }).from(films);
+  const inUse = new Set<string | null>([
+    ...tickets.map((t) => storageKey(t.imageUrl)),
+    ...shown.flatMap((f) => [storageKey(f.posterUrl), storageKey(f.backdropUrl)]),
+  ]);
+  for (const key of keys) {
+    if (inUse.has(key)) continue;
+    try {
+      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
+    } catch (error) {
+      console.error("Could not delete a removed ticket image:", error);
+    }
+  }
 }
 
 async function loadFilm(filmId: number) {
@@ -659,12 +693,13 @@ export async function addFilmTicket(
 export async function deleteFilmTicket(actor: Actor, filmId: number, ticketId: number) {
   await loadManageableFilm(actor, filmId);
   const [ticket] = await db
-    .select({ id: filmTickets.id, label: filmTickets.label })
+    .select({ id: filmTickets.id, label: filmTickets.label, imageUrl: filmTickets.imageUrl })
     .from(filmTickets)
     .where(and(eq(filmTickets.id, ticketId), eq(filmTickets.filmId, filmId)))
     .limit(1);
   if (!ticket) throw new ServiceError(`Film ${filmId} has no ticket ${ticketId}`, 404);
   await db.delete(filmTickets).where(eq(filmTickets.id, ticketId));
+  await discardTicketImages([ticket.imageUrl]);
   publishLiveEvent({ topic: "film", filmId });
   return { deleted: true, filmId, ticketId, label: ticket.label };
 }
@@ -775,7 +810,12 @@ export async function listMyTickets(actor: Actor) {
 
 export async function deleteFilm(actor: Actor, filmId: number) {
   const film = await loadManageableFilm(actor, filmId);
+  const tickets = await db
+    .select({ imageUrl: filmTickets.imageUrl })
+    .from(filmTickets)
+    .where(eq(filmTickets.filmId, filmId));
   await db.delete(films).where(eq(films.id, filmId));
+  await discardTicketImages(tickets.map((t) => t.imageUrl));
   publishLiveEvent({ topic: "film", filmId });
   return { deleted: true, filmId, title: film.title };
 }
