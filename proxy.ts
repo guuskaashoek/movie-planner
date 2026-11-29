@@ -13,8 +13,14 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { isCrossOriginWrite } from "@/lib/same-origin";
+import { PROXY_BODY_LIMIT, declaresBodyOver } from "@/lib/body-limit";
 
 export function proxy(req: NextRequest) {
+  // Next only buffers the first PROXY_BODY_LIMIT bytes (proxyClientMaxBodySize);
+  // answer a declared oversize body plainly instead of passing a cut-off one on.
+  if (declaresBodyOver(req, PROXY_BODY_LIMIT)) {
+    return new NextResponse("Payload Too Large", { status: 413 });
+  }
   if (isCrossOriginWrite(req)) {
     return new NextResponse("Forbidden", { status: 403 });
   }

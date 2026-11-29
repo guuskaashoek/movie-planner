@@ -17,3 +17,12 @@ test('a chunked body without length is cut off past the cap', async () => {
 test('an empty body is fine', async () => {
   assert.equal((await readCappedBody(new Request('https://x/', { method: 'POST' }), 1024)).byteLength, 0);
 });
+
+test("declaresBodyOver flags only a declared length above the cap", async () => {
+  const { declaresBodyOver, PROXY_BODY_LIMIT } = await import("../lib/body-limit.ts");
+  const mk = (len) => new Request("http://x/api/films", { method: "POST", headers: len === undefined ? {} : { "content-length": String(len) } });
+  assert.equal(declaresBodyOver(mk(PROXY_BODY_LIMIT + 1), PROXY_BODY_LIMIT), true);
+  assert.equal(declaresBodyOver(mk(PROXY_BODY_LIMIT), PROXY_BODY_LIMIT), false);
+  assert.equal(declaresBodyOver(mk(undefined), PROXY_BODY_LIMIT), false);
+  assert.equal(declaresBodyOver(mk("abc"), PROXY_BODY_LIMIT), false);
+});

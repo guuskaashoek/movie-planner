@@ -30,3 +30,19 @@ export async function readCappedBody(req: Request, cap: number): Promise<Uint8Ar
   }
   return body;
 }
+
+/**
+ * Largest body a request matched by proxy.ts may carry. Next drains and
+ * buffers the body of every matched non-GET request (twice) before the proxy
+ * or the route runs, for anonymous visitors too, so this also bounds what an
+ * anonymous POST can make the server hold. Keep in sync with
+ * experimental.proxyClientMaxBodySize in next.config.ts. The matched routes
+ * only take small JSON (largest legit: a film with a 5000-char description).
+ */
+export const PROXY_BODY_LIMIT = 256 * 1024;
+
+/** True when the request announces a body larger than `cap` bytes. */
+export function declaresBodyOver(req: Request, cap: number): boolean {
+  const declared = Number(req.headers.get("content-length") ?? "");
+  return Number.isFinite(declared) && declared > cap;
+}
