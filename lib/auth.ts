@@ -4,6 +4,15 @@ import { db } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
 import { eq, sql } from "drizzle-orm";
 
+// Auth.js names its cookies `__Secure-authjs.*`. A `__Secure-` cookie may carry
+// Domain=guuss.com, so any sibling site (guuss.com, math., game., dm., …) could
+// plant its own session/state/PKCE cookie here and sign a member in as someone
+// else (login CSRF via cookie tossing). `__Host-` cookies are host-only and
+// can't be planted from a sibling. Only on https: browsers reject a `__Host-`
+// cookie that isn't Secure, and local dev runs on plain http.
+const hostOnlyCookies = (process.env.NEXTAUTH_URL ?? process.env.AUTH_URL ?? "").startsWith("https://");
+const hostCookie = (name: string) => ({ name: `__Host-authjs.${name}`, options: { secure: true, path: "/" } });
+
 export const {
   auth,
   handlers: { GET, POST },
@@ -19,6 +28,15 @@ export const {
   session: {
     strategy: "jwt",
   },
+  cookies: hostOnlyCookies
+    ? {
+        sessionToken: hostCookie("session-token"),
+        callbackUrl: hostCookie("callback-url"),
+        pkceCodeVerifier: hostCookie("pkce.code_verifier"),
+        state: hostCookie("state"),
+        nonce: hostCookie("nonce"),
+      }
+    : undefined,
   callbacks: {
     async signIn({ profile, account }) {
       if (!profile?.email || !account?.providerAccountId) return false;
