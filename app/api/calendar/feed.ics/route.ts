@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
       headers: {
         "Content-Type": "text/calendar; charset=utf-8",
         "Content-Disposition": 'attachment; filename="my-films.ics"',
+        "Cache-Control": "private, no-store",
       },
     });
 
@@ -199,6 +200,8 @@ export async function GET(req: NextRequest) {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
       "Content-Disposition": 'attachment; filename="my-films.ics"',
+      // Secret-URL feed with attendee names/emails and signed poster links: no shared caching.
+      "Cache-Control": "private, no-store",
     },
   });
 }
