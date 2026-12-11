@@ -1,3 +1,5 @@
+import { amsterdamClock, screeningEndDate } from "./screening-time.ts";
+
 /** Ticket images are visible only to someone attending the fixed screening or
  * to someone who voted for the winning slot of a date poll. */
 export function mayViewAdmissionTickets(input: {
@@ -7,30 +9,18 @@ export function mayViewAdmissionTickets(input: {
   return input.isDirectlyGoing || input.votedForWinningPollOption;
 }
 
-function amsterdamNow(now: Date) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Amsterdam",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  const part = (type: string) => parts.find((item) => item.type === type)!.value;
-  return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}` };
-}
-
 /** Admission tickets stay in the wallet from the moment they are added until
- * the screening's end time in Amsterdam. After that they disappear. */
+ * the screening's end time in Amsterdam. After that they disappear.
+ * An end time earlier than the start falls on the next calendar day. */
 export function ticketWindowOpen(
-  input: { date: string | null; endTime: string | null },
+  input: { date: string | null; startTime?: string | null; endTime: string | null },
   now: Date
 ) {
   if (!input.date) return true;
-  const clock = amsterdamNow(now);
-  if (input.date > clock.date) return true;
-  if (input.date < clock.date) return false;
+  const clock = amsterdamClock(now);
+  const endDate = screeningEndDate(input.date, input.startTime, input.endTime);
+  if (endDate > clock.date) return true;
+  if (endDate < clock.date) return false;
   return (input.endTime || "23:59") >= clock.time;
 }
 

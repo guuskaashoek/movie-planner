@@ -8,21 +8,8 @@ import { signPosterUrl } from "@/lib/s3";
 import { getPollData } from "@/lib/poll";
 import { ticketWindowOpen } from "@/lib/ticket-access";
 import { getComments } from "@/lib/comments";
+import { hasScreeningEnded } from "@/lib/screening-time";
 import { FilmDetailClient } from "./FilmDetailClient";
-
-function hasFilmEnded(date: string | null, endTime: string | null) {
-  if (!date) return false;
-  const now = new Date();
-  const today = now.toISOString().split("T")[0];
-  if (date < today) return true;
-  if (date > today) return false;
-  if (!endTime) return false;
-  const [h, m] = endTime.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return false;
-  const endAt = new Date(now);
-  endAt.setHours(h, m, 0, 0);
-  return now >= endAt;
-}
 
 export default async function FilmDetailPage({
   params,
@@ -92,7 +79,7 @@ export default async function FilmDetailPage({
     .select({ count: sql<number>`count(*)` })
     .from(filmTickets)
     .where(eq(filmTickets.filmId, filmId));
-  const admissionTicketCount = ticketWindowOpen({ date, endTime }, new Date())
+  const admissionTicketCount = ticketWindowOpen({ date, startTime, endTime }, new Date())
     ? Number(ticketCountRows[0]?.count ?? 0)
     : 0;
   const tickets = isGoing && admissionTicketCount > 0
@@ -140,7 +127,7 @@ export default async function FilmDetailPage({
           tickets,
           admissionTicketCount,
           isInterested: interestedUsers.some((u) => u.id === userId),
-          canRate: isGoing && hasFilmEnded(date, endTime),
+          canRate: isGoing && hasScreeningEnded({ date, startTime, endTime }),
           myRating,
           averageRating,
           ratingCount,

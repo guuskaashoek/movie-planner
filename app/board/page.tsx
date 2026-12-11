@@ -11,26 +11,7 @@ import { randomBytes } from "crypto";
 import { signPosterUrl } from "@/lib/s3";
 import { getPollData } from "@/lib/poll";
 import { ticketWindowOpen } from "@/lib/ticket-access";
-
-function hasFilmEnded(date: string | null, endTime: string | null) {
-  if (!date) return false;
-
-  const now = new Date();
-  const today = now.toISOString().split("T")[0];
-
-  if (date < today) return true;
-  if (date > today) return false;
-
-  if (!endTime) return false;
-  const [hourString, minuteString] = endTime.split(":");
-  const hour = Number(hourString);
-  const minute = Number(minuteString);
-  if (Number.isNaN(hour) || Number.isNaN(minute)) return false;
-
-  const endAt = new Date(now);
-  endAt.setHours(hour, minute, 0, 0);
-  return now >= endAt;
-}
+import { hasScreeningEnded } from "@/lib/screening-time";
 
 export default async function BoardPage() {
   const session = await auth();
@@ -135,11 +116,11 @@ export default async function BoardPage() {
         interestedUsers,
         isGoing,
         isInterested,
-        admissionTicketCount: ticketWindowOpen({ date, endTime }, new Date())
+        admissionTicketCount: ticketWindowOpen({ date, startTime, endTime }, new Date())
           ? (admissionByFilm.get(film.id) ?? 0)
           : 0,
         poll,
-        canRate: isGoing && hasFilmEnded(date, endTime),
+        canRate: isGoing && hasScreeningEnded({ date, startTime, endTime }),
         myRating,
         ratingCount,
         averageRating,

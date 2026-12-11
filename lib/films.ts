@@ -17,6 +17,7 @@ import { BUCKET_NAME, s3, signPosterUrl } from "@/lib/s3";
 import { importPosterFromUrl, isOwnStorageUrl, PosterImportError } from "@/lib/images";
 import { storageKey } from "@/lib/storage-url";
 import { isCalendarDate } from "@/lib/dates";
+import { hasScreeningEnded } from "@/lib/screening-time";
 import { getPollData } from "@/lib/poll";
 import { getComments } from "@/lib/comments";
 import { publishLiveEvent } from "@/lib/live";
@@ -86,20 +87,6 @@ function assertLengths(input: Partial<Record<keyof typeof MAX_LENGTH, unknown>>)
 
 function today(): string {
   return new Date().toISOString().split("T")[0];
-}
-
-export function hasFilmEnded(date: string | null, endTime: string | null): boolean {
-  if (!date) return false;
-  const now = new Date();
-  const t = today();
-  if (date < t) return true;
-  if (date > t) return false;
-  if (!endTime) return false;
-  const [h, m] = endTime.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return false;
-  const endAt = new Date(now);
-  endAt.setHours(h, m, 0, 0);
-  return now >= endAt;
 }
 
 /**
@@ -261,6 +248,11 @@ async function buildFilmView(
       : null;
 
   const poll = await getPollData(film.id, film.allowMultiVote, actor.userId);
+  const winner = poll?.options.find((option) => option.isWinning) ?? null;
+  // A poll is scheduled by its winning slot, which may end after midnight.
+  const screening = poll
+    ? { date: winner?.date ?? null, startTime: winner?.startTime ?? null, endTime: winner?.endTime ?? null }
+    : { date: film.date, startTime: film.startTime, endTime: film.endTime };
   const posterUrl = await signPosterUrl(film.posterUrl);
   const maySeeTickets = mayViewAdmissionTickets({
     isDirectlyGoing: going.some((a) => a.id === actor.userId),
@@ -315,7 +307,7 @@ async function buildFilmView(
     myRating: ratingRows.find((r) => r.userId === actor.userId)?.rating ?? null,
     ratingCount,
     averageRating,
-    hasEnded: hasFilmEnded(film.date, film.endTime),
+    hasEnded: hasScreeningEnded(screening),
     poll,
     tickets: ticketRows,
     canManage: canManageFilm(actor, film),
@@ -723,6 +715,7 @@ export async function getFilmTicketForViewer(actor: Actor, filmId: number, ticke
   const winner = poll?.options.find((option) => option.isWinning) ?? null;
   if (!ticketWindowOpen({
     date: winner?.date ?? film.date,
+    startTime: winner?.startTime ?? film.startTime,
     endTime: winner?.endTime ?? film.endTime,
   }, new Date())) {
     throw new ServiceError("This ticket is no longer available", 410);
@@ -1110,8 +1103,9 @@ export async function rateFilm(
     }
     // Poll films are scheduled by their winning option only (as on the film page).
     const date = poll ? winner?.date ?? null : film.date;
+    const startTime = poll ? winner?.startTime ?? null : film.startTime;
     const endTime = poll ? winner?.endTime ?? null : film.endTime;
-    if (!hasFilmEnded(date, endTime)) {
+    if (!hasScreeningEnded({ date, startTime, endTime })) {
       throw new ServiceError("You can rate a film after the screening has ended", 400);
     }
   }
