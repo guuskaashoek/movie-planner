@@ -5,28 +5,9 @@ import { db } from "@/lib/db/client";
 import { films, attendees, users, filmRatings } from "@/lib/db/schema";
 import { eq, gte, or, isNull, sql } from "drizzle-orm";
 import { signPosterUrl } from "@/lib/s3";
+import { hasScreeningEnded } from "@/lib/screening-time";
 
 const PAGE_SIZE = 20;
-
-function hasFilmEnded(date: string | null, endTime: string | null) {
-  if (!date) return false;
-
-  const now = new Date();
-  const today = now.toISOString().split("T")[0];
-
-  if (date < today) return true;
-  if (date > today) return false;
-
-  if (!endTime) return false;
-  const [hourString, minuteString] = endTime.split(":");
-  const hour = Number(hourString);
-  const minute = Number(minuteString);
-  if (Number.isNaN(hour) || Number.isNaN(minute)) return false;
-
-  const endAt = new Date(now);
-  endAt.setHours(hour, minute, 0, 0);
-  return now >= endAt;
-}
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -94,7 +75,7 @@ export async function GET(req: NextRequest) {
         isInterested,
         // legacy fields kept for canRate
         isAttending: isGoing,
-        canRate: isGoing && hasFilmEnded(film.date, film.endTime),
+        canRate: isGoing && hasScreeningEnded({ date: film.date, startTime: film.startTime, endTime: film.endTime }),
         myRating,
         ratingCount,
         averageRating,

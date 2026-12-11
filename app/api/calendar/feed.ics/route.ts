@@ -5,6 +5,7 @@ import ical from "ical-generator";
 import { eq, inArray } from "drizzle-orm";
 import { signPosterUrl } from "@/lib/s3";
 import { getPollData } from "@/lib/poll";
+import { screeningInterval, shiftWallClock, wallClockDate } from "@/lib/screening-time";
 
 // Comma-separated list of emails that trigger the grape reminder when they are all attending.
 const GRAPE_REMINDER_EMAILS = (process.env.GRAPE_REMINDER_EMAILS ?? "")
@@ -77,14 +78,15 @@ export async function GET(req: NextRequest) {
     // A ticket sale moment is worth its own reminder, whether or not the
     // screening itself is scheduled yet.
     if (film.ticketsOnSaleDate) {
-      const saleAllDay = !film.ticketsOnSaleTime;
-      const saleStart = saleAllDay
-        ? new Date(film.ticketsOnSaleDate)
-        : new Date(`${film.ticketsOnSaleDate}T${film.ticketsOnSaleTime}:00`);
+      const saleTime = film.ticketsOnSaleTime;
+      const saleAllDay = !saleTime;
+      const saleEnd = saleTime ? shiftWallClock(film.ticketsOnSaleDate, saleTime, 30) : null;
 
       calendar.createEvent({
-        start: saleStart,
-        end: saleAllDay ? undefined : new Date(saleStart.getTime() + 30 * 60 * 1000),
+        start: saleTime
+          ? wallClockDate(film.ticketsOnSaleDate, saleTime)
+          : new Date(film.ticketsOnSaleDate),
+        end: saleEnd ? wallClockDate(saleEnd.date, saleEnd.time) : undefined,
         allDay: saleAllDay,
         summary: `Tickets on sale: ${film.title}`,
         description: film.ticketsUrl
@@ -137,12 +139,11 @@ export async function GET(req: NextRequest) {
 
     if (date && startTime) {
       allDay = false;
-      start = new Date(`${date}T${startTime}:00`);
-      if (endTime) {
-        end = new Date(`${date}T${endTime}:00`);
-      } else {
-        end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
-      }
+      // End times before the start (21:20–00:25) fall on the next calendar day.
+      // Leaving them on the same date makes ical-generator swap DTSTART and DTEND.
+      const range = screeningInterval({ date, startTime, endTime });
+      start = range.start;
+      end = range.end;
     }
 
     let description = "";
@@ -183,12 +184,11 @@ export async function GET(req: NextRequest) {
     const bothPresent =
       GRAPE_REMINDER_EMAILS.length > 0 && GRAPE_REMINDER_EMAILS.every((e) => attendeeEmails.includes(e));
 
-    if (bothPresent && !allDay) {
-      const reminderStart = new Date(start.getTime() - 30 * 60 * 1000);
-      const reminderEnd = new Date(start.getTime());
+    if (bothPresent && !allDay && date && startTime) {
+      const reminder = shiftWallClock(date, startTime, -30);
       calendar.createEvent({
-        start: reminderStart,
-        end: reminderEnd,
+        start: wallClockDate(reminder.date, reminder.time),
+        end: wallClockDate(date, startTime),
         summary: "Niet de druiven vergeten!",
         description: `Reminder voor ${film.title}: vergeet de druiven niet mee te nemen!`,
       });

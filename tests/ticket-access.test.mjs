@@ -58,3 +58,12 @@ test("tickets hide after the screening end time in Amsterdam", () => {
   assert.equal(ticketWindowOpen({ date: "2026-09-09", endTime: "23:00" }, after), false);
   assert.equal(ticketWindowOpen({ date: "2026-09-10", endTime: "22:00" }, after), true);
 });
+
+test("tickets for a midnight screening stay open until the next morning", () => {
+  const screening = { date: "2026-12-16", startTime: "21:20", endTime: "00:25" };
+  assert.equal(ticketWindowOpen(screening, new Date("2026-12-16T21:00:00Z")), true);
+  assert.equal(ticketWindowOpen(screening, new Date("2026-12-16T23:10:00Z")), true);
+  assert.equal(ticketWindowOpen(screening, new Date("2026-12-16T23:25:00Z")), true);
+  assert.equal(ticketWindowOpen(screening, new Date("2026-12-16T23:26:00Z")), false);
+  assert.equal(ticketWindowOpen(screening, new Date("2026-12-31T23:10:00Z")), false);
+});

@@ -7,6 +7,7 @@ import { FilmQuickActions } from "@/app/components/FilmQuickActions";
 import { PostCreditBadge } from "@/app/components/PostCreditBadge";
 import { PersonAvatars } from "@/app/components/PersonAvatars";
 import { goingTo } from "@/lib/board-discovery";
+import { hasScreeningEnded } from "@/lib/screening-time";
 import { BoardSpotlight } from "./BoardSpotlight";
 import { PollVoter, type Poll } from "@/app/components/PollVoter";
 import { useLiveUpdates } from "@/app/components/useLiveUpdates";
@@ -102,24 +103,6 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
   }, [router]);
   useLiveUpdates(refreshLive, !preview);
 
-  function hasFilmEnded(date: string | null, endTime: string | null) {
-    if (!date) return false;
-    const now = new Date();
-    const todayValue = now.toISOString().split("T")[0];
-    if (date < todayValue) return true;
-    if (date > todayValue) return false;
-    if (!endTime) return false;
-
-    const [hourString, minuteString] = endTime.split(":");
-    const hour = Number(hourString);
-    const minute = Number(minuteString);
-    if (Number.isNaN(hour) || Number.isNaN(minute)) return false;
-
-    const endAt = new Date(now);
-    endAt.setHours(hour, minute, 0, 0);
-    return now >= endAt;
-  }
-
   async function handleAdminFix() {
     if (!confirm("Start database synchronization for all films?")) return;
     setIsFixing(true);
@@ -148,7 +131,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
             ...film,
             goingUsers,
             isGoing: !currentlyGoing,
-            canRate: !currentlyGoing && hasFilmEnded(film.date, film.endTime),
+            canRate: !currentlyGoing && hasScreeningEnded({ date: film.date, startTime: film.startTime, endTime: film.endTime }),
           };
         })
       );

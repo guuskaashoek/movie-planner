@@ -1,8 +1,13 @@
 /** Pure selection rules shared by the board and its local preview. */
+import { amsterdamClock, screeningIsUpcoming } from "./screening-time.ts"
+
+export { amsterdamClock }
+
 export type DiscoveryFilm = {
   id: number;
   date: string | null;
   releaseDate: string | null;
+  startTime?: string | null;
   endTime: string | null;
   isMajorRelease?: boolean;
   ticketsOnSaleDate: string | null;
@@ -11,12 +16,6 @@ export type DiscoveryFilm = {
   interestedUsers: { id: number }[];
   poll: { options: { isWinning: boolean; voters: { id: number; name: string | null; image: string | null }[] }[] } | null;
 };
-
-export function amsterdamClock(now: Date) {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
-  const part = (type: string) => parts.find(p => p.type === type)!.value;
-  return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}` };
-}
 
 export function goingTo(film: DiscoveryFilm) {
   const people = film.poll ? film.poll.options.find(option => option.isWinning)?.voters ?? [] : film.goingUsers;
@@ -34,10 +33,7 @@ export function ticketState(film: DiscoveryFilm, now: Date): "scheduled" | "open
 }
 
 export function discoverFilms<T extends DiscoveryFilm>(films: T[], now: Date) {
-  const clock = amsterdamClock(now);
-  const upcoming = films.filter(f => f.date
-    ? f.date > clock.date || (f.date === clock.date && (!f.endTime || f.endTime > clock.time))
-    : !f.releaseDate || f.releaseDate >= clock.date);
+  const upcoming = films.filter(f => screeningIsUpcoming(f, now));
   const byDate = (a: T, b: T) => (a.date || a.releaseDate || "9999").localeCompare(b.date || b.releaseDate || "9999") || a.id - b.id;
   const ranked = [...upcoming].sort((a, b) => Number(!!b.isMajorRelease) - Number(!!a.isMajorRelease)
     || Number(goingTo(b).length >= 2) - Number(goingTo(a).length >= 2)

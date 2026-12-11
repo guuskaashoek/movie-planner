@@ -31,6 +31,17 @@ test('ticket times use Amsterdam and a missing time never claims sales started t
   const winter = new Date('2026-12-09T08:00:00Z');
   assert.equal(ticketState(film(1, { ticketsOnSaleDate:'2026-12-09', ticketsOnSaleTime:'09:30' }), winter), 'scheduled');
 });
+test('a screening that ends after midnight stays upcoming until that time', () => {
+  const late = film(1, { date: '2026-09-09', startTime: '21:20', endTime: '00:25' });
+  assert.equal(discoverFilms([late], now).featured.id, 1);
+  const stillOn = new Date('2026-09-09T22:10:00Z'); // 00:10 in Amsterdam
+  assert.equal(discoverFilms([late], stillOn).featured.id, 1);
+  const over = new Date('2026-09-09T22:25:00Z'); // 00:25 in Amsterdam
+  assert.equal(discoverFilms([late], over).featured, null);
+  const newYear = film(2, { date: '2026-12-31', startTime: '22:00', endTime: '00:40' });
+  assert.equal(discoverFilms([newYear], new Date('2026-12-31T23:10:00Z')).featured.id, 2);
+  assert.equal(discoverFilms([newYear], new Date('2026-12-31T23:40:00Z')).featured, null);
+});
 test('empty, already ended today, and released without a future screening', () => {
   assert.equal(discoverFilms([], now).featured, null);
   assert.equal(discoverFilms([film(1, { date:'2026-09-09', endTime:'09:59' }), film(2, { date:null, releaseDate:'2026-09-01' })], now).featured, null);

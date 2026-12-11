@@ -67,6 +67,7 @@ lib/
   live.ts                In-process event emitter for live updates
   poll.ts, comments.ts   Read helpers
   board-discovery.ts     Board ranking/spotlight rules (pure, tested)
+  screening-time.ts      Screening bounds, midnight rollover, Amsterdam "has ended" (pure, tested)
   ticket-access.ts       Who may see tickets, ticket window, wallet grouping (pure, tested)
   ticket-label.ts        Parses "Row 8 · Seats 12-14" and Dutch "Rij 8 stoel 12" (pure, tested)
   ticket-qr.ts           Decode a QR from a photo, render a clean SVG (tested)
@@ -176,7 +177,7 @@ sqlite3 db.sqlite "INSERT INTO users (email, google_id) VALUES ('you@example.com
 
 - `node:test` + `node:assert/strict`, files named `tests/*.test.mjs`, importing TypeScript directly (`../lib/foo.ts`).
 - Only pure modules are tested (no DB, no network). Put new testable logic in pure functions in `lib/` and add a test, especially for permissions, dates/timezones, board ranking and tickets.
-- Because the tests run with `--experimental-strip-types`, modules they load must use erasable TypeScript only (no `enum`, no parameter properties) and relative imports instead of `@/` paths.
+- Because the tests run with `--experimental-strip-types`, modules they load must use erasable TypeScript only (no `enum`, no parameter properties) and relative imports instead of `@/` paths. Those relative imports include the `.ts` extension (`./screening-time.ts`); Node does not rewrite them, and `allowImportingTsExtensions` lets `tsc` accept that.
 
 ## Deployment
 
