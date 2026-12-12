@@ -4,15 +4,27 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      host:
+        description: "Build for: m (Mac mini, arm64) or h (jet-h, amd64). Empty = the production machine."
+        required: false
+        default: ""
 
 permissions:
   contents: read
   packages: write
 
+env:
+  # Which machine is production: vars.JET_HOST, "m" (Mac mini, arm64) or "h" (jet-h, amd64).
+  # A manual run for the OTHER machine pushes :arm64 / :amd64 and leaves :latest alone.
+  JET_ARCH: ${{ (inputs.host || vars.JET_HOST) == 'h' && 'amd64' || 'arm64' }}
+  JET_TAG: ${{ (inputs.host == '' || inputs.host == (vars.JET_HOST || 'm')) && 'latest' || (inputs.host == 'h' && 'amd64' || 'arm64') }}
+  JET_CACHE: ${{ (inputs.host || vars.JET_HOST) == 'h' && '-amd64' || '' }}
+
 jobs:
   deploy:
     # Use native ARM64 runner instead of x86 with QEMU emulation!
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ (inputs.host || vars.JET_HOST) == 'h' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -31,7 +43,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/guuskaashoek/jet-project-movie-planner:latest
-          platforms: linux/arm64
+          tags: ghcr.io/guuskaashoek/jet-project-movie-planner:${{ env.JET_TAG }}
+          platforms: linux/${{ env.JET_ARCH }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
