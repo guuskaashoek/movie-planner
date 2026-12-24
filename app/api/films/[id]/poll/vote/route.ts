@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { ServiceError, voteOnPoll } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -13,7 +14,7 @@ async function vote(req: NextRequest, params: RouteParams["params"], remove: boo
   if (!Number.isInteger(filmId)) return new NextResponse("Invalid film ID", { status: 400 });
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
     const optionId = Number(json.optionId);
     if (!Number.isInteger(optionId)) return new NextResponse("Invalid body", { status: 400 });
 

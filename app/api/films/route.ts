@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { isOwnStorageUrl } from "@/lib/images";
 import { ServiceError, createFilm, listFilms } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 function fail(err: unknown) {
   if (err instanceof ServiceError) {
@@ -36,7 +37,7 @@ export async function POST(req: NextRequest) {
   if (!actor) return new NextResponse("Unauthorized", { status: 401 });
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
 
     // From the web UI a poster is always a file that went through /api/upload.
     // Importing a poster from an arbitrary link is an MCP-only feature.

@@ -61,7 +61,9 @@ function assertTime(value: string | null | undefined, field: string) {
 
 /** Ticket links are shown to people, so only real web links are accepted. */
 function assertTicketsUrl(value: string | null | undefined) {
-  if (value == null || value.trim() === "") return;
+  if (value == null) return;
+  if (typeof value !== "string") throw new ServiceError("ticketsUrl must be text", 400);
+  if (value.trim() === "") return;
   let url: URL;
   try {
     url = new URL(value.trim());
@@ -435,6 +437,7 @@ export type CreateFilmInput = {
 
 function normalise(value: string | null | undefined): string | null {
   if (value == null) return null;
+  if (typeof value !== "string") throw new ServiceError("Text fields must be text", 400);
   const trimmed = value.trim();
   return trimmed === "" ? null : trimmed;
 }
@@ -836,7 +839,7 @@ async function writePollOptions(
     throw new ServiceError("A poll can hold at most 20 options", 400);
   }
   for (const opt of options) {
-    if (!isCalendarDate(opt.date)) {
+    if (!opt || !isCalendarDate(opt.date)) {
       throw new ServiceError("Each poll option needs a date formatted as YYYY-MM-DD", 400);
     }
     assertTime(opt.startTime, "poll option startTime");

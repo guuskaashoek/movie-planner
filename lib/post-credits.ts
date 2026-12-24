@@ -129,7 +129,7 @@ export function postCreditBadge(source: PostCreditSource | null | undefined): Po
 
 function parseStatus(value: string | null): PostCreditStatus {
   if (value == null) return "unknown";
-  const trimmed = value.trim().toLowerCase();
+  const trimmed = typeof value === "string" ? value.trim().toLowerCase() : "invalid";
   if (trimmed === "" || trimmed === "unknown") return "unknown";
   if (trimmed === "none" || trimmed === "yes") return trimmed;
   throw new PostCreditError('postCreditStatus must be "unknown", "none", or "yes"');
@@ -164,6 +164,7 @@ function countMessage(field: string): string {
 
 function parseNote(value: string | null): string | null {
   if (value == null) return null;
+  if (typeof value !== "string") throw new PostCreditError("postCreditNote must be text");
   const trimmed = value.trim();
   if (trimmed === "" || trimmed.toLowerCase() === "unknown") return null;
   if (trimmed.length > POST_CREDIT_NOTE_MAX) {

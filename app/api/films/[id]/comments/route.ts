@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { getComments } from "@/lib/comments";
 import { ServiceError, addComment } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   if (!Number.isInteger(filmId)) return new NextResponse("Invalid film ID", { status: 400 });
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
     const comments = await addComment(actor, filmId, String(json.body ?? ""));
     return NextResponse.json({ comments }, { status: 201 });
   } catch (err) {

@@ -46,3 +46,10 @@ export function declaresBodyOver(req: Request, cap: number): boolean {
   const declared = Number(req.headers.get("content-length") ?? "");
   return Number.isFinite(declared) && declared > cap;
 }
+
+/** A JSON body as an object. Anything else (broken JSON, null, a list) reads as an empty one, so the field checks answer it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function readJsonObject(req: Request): Promise<Record<string, any>> {
+  const json: unknown = await req.json().catch(() => null);
+  return json && typeof json === "object" && !Array.isArray(json) ? json : {};
+}

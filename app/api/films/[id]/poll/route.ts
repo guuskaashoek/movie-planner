@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { ServiceError, setPoll } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -15,7 +16,7 @@ export async function PUT(req: NextRequest, { params }: RouteParams) {
   }
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
     // setPoll allows the film's creator and any admin.
     const poll = await setPoll(actor, filmId, {
       allowMultiVote: Boolean(json.allowMultiVote),

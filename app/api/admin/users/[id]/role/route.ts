@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { ServiceError, setUserRole } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -11,7 +12,7 @@ export async function PUT(req: NextRequest, { params }: RouteParams) {
   const { id } = await params;
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
     // setUserRole enforces the admin check and refuses self-demotion.
     const result = await setUserRole(actor, Number(id), json.role);
     return NextResponse.json(result);

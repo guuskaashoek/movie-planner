@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { ServiceError, rateFilm } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = {
   params: Promise<{ id: string }>;
@@ -17,7 +18,7 @@ export async function PUT(req: NextRequest, { params }: RouteParams) {
   }
 
   try {
-    const json = await req.json();
+    const json = await readJsonObject(req);
     const result = await rateFilm(actor, filmId, Number(json.rating));
     return NextResponse.json({ ...result, myRating: result.rating });
   } catch (err) {

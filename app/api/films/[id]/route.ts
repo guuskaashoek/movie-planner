@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { isOwnStorageUrl } from "@/lib/images";
 import { ServiceError, deleteFilm, getFilm, updateFilm } from "@/lib/films";
+import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = {
   params: Promise<{
@@ -55,7 +56,7 @@ async function applyUpdate(req: NextRequest, params: RouteParams["params"]) {
 
   try {
     const id = await parseId(params);
-    const json = await req.json();
+    const json = await readJsonObject(req);
 
     const patch: Record<string, unknown> = {};
     for (const key of [

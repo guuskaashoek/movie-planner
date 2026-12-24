@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import QRCode from "qrcode";
 import sharp from "sharp";
@@ -38,4 +39,29 @@ test("an image with enormous dimensions is not scanned", async () => {
 
 test("bytes that are not an image give no payload", async () => {
   assert.equal(await decodeQrPayload(Buffer.from("not an image at all")), null);
+});
+
+test("a photo full of noise does not hold up the rest of the app", { timeout: 60_000 }, async () => {
+  const side = 2400;
+  const noise = await sharp(randomBytes(side * side * 3), { raw: { width: side, height: side, channels: 3 } })
+    .jpeg({ quality: 60 })
+    .toBuffer();
+  let longest = 0;
+  let before = performance.now();
+  const tick = setInterval(() => {
+    const now = performance.now();
+    longest = Math.max(longest, now - before);
+    before = now;
+  }, 10);
+  const started = performance.now();
+  assert.equal(await decodeQrPayload(noise), null);
+  clearInterval(tick);
+  assert.ok(performance.now() - started < 30_000, "the scan is stopped");
+  assert.ok(longest < 1500, `the app stood still for ${Math.round(longest)} ms`);
+});
+
+test("a QR on a transparent background is found", async () => {
+  const payload = "PATHE-TRANSPARENT-1";
+  const png = await QRCode.toBuffer(payload, { type: "png", margin: 2, width: 400, color: { dark: "#000000ff", light: "#00000000" } });
+  assert.equal(await decodeQrPayload(png), payload);
 });
