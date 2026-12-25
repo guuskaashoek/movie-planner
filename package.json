@@ -26,7 +26,7 @@
     "geist": "^1.9.2",
     "ical-generator": "^11.1.4",
     "jsqr": "^1.4.0",
-    "next": "16.5.2",
+    "next": "16.5.3",
     "next-auth": "^5.0.0-beta.32",
     "qrcode": "^1.5.4",
     "react": "19.3.1",
@@ -44,7 +44,7 @@
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
     "eslint": "^10.17.0",
-    "eslint-config-next": "16.5.2",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"
   },
