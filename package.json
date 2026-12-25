@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "sh ./scripts/start-prod.sh",
-    "start:next": "next start",
+    "start:next": "node --import ./server-limits.mjs node_modules/next/dist/bin/next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
