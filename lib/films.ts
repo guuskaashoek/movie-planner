@@ -352,6 +352,10 @@ export async function listFilms(actor: Actor, options: ListFilmsOptions = {}) {
   }
 
   if (query && query.trim()) {
+    // SQLite refuses very long search patterns with an error of its own.
+    if (query.trim().length > MAX_LENGTH.title) {
+      throw new ServiceError(`query may be at most ${MAX_LENGTH.title} characters`, 400);
+    }
     const needle = `%${query.trim().toLowerCase()}%`;
     conditions.push(
       or(
@@ -741,7 +745,11 @@ export async function getFilmTicketForViewer(actor: Actor, filmId: number, ticke
 export async function getFilmTicketQrForViewer(actor: Actor, filmId: number, ticketId: number) {
   const ticket = await getFilmTicketForViewer(actor, filmId, ticketId);
   if (ticket.qrPayload) {
-    return { kind: "svg" as const, body: await qrSvg(ticket.qrPayload) };
+    try {
+      return { kind: "svg" as const, body: await qrSvg(ticket.qrPayload) };
+    } catch {
+      // More data than a QR code holds (accents count double): show the photo.
+    }
   }
   if (!ticket.signedUrl) throw new ServiceError("Ticket image unavailable", 404);
   return { kind: "image" as const, url: ticket.signedUrl };
