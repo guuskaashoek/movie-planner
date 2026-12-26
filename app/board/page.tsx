@@ -3,13 +3,14 @@ import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { getSessionActor } from "@/lib/authz";
 import { db } from "@/lib/db/client";
-import { films, boardSettings, attendees, users, filmRatings, filmTickets } from "@/lib/db/schema";
+import { films, boardSettings, filmTickets } from "@/lib/db/schema";
 import { BoardClient } from "./BoardClient";
 import { CalendarSubscription } from "./CalendarSubscription";
 import { eq, sql } from "drizzle-orm";
 import { randomBytes } from "crypto";
+import { attendeesByFilm, ratingsByFilm } from "@/lib/film-batch";
 import { signPosterUrl } from "@/lib/s3";
-import { getPollData } from "@/lib/poll";
+import { getPolls } from "@/lib/poll";
 import { ticketWindowOpen } from "@/lib/ticket-access";
 import { hasScreeningEnded } from "@/lib/screening-time";
 
@@ -59,27 +60,20 @@ export default async function BoardPage() {
     .groupBy(filmTickets.filmId);
   const admissionByFilm = new Map(ticketCounts.map((row) => [row.filmId, Number(row.count)]));
 
+  const filmIds = allFilms.map((film) => film.id);
+  const attendeesOf = await attendeesByFilm(filmIds);
+  const ratingsOf = await ratingsByFilm(filmIds);
+  const polls = await getPolls(allFilms, userId);
+
   // For each film, get attendee information
   const filmsWithAttendees = await Promise.all(
     allFilms.map(async (film) => {
-      const goingUsers = await db
-        .select({ id: users.id, name: users.name, email: users.email, image: users.image })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(sql`${attendees.filmId} = ${film.id} AND ${attendees.type} = 'going'`);
-
-      const interestedUsers = await db
-        .select({ id: users.id, name: users.name, email: users.email, image: users.image })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(sql`${attendees.filmId} = ${film.id} AND ${attendees.type} = 'interested'`);
+      const goingUsers = attendeesOf(film.id, "going");
+      const interestedUsers = attendeesOf(film.id, "interested");
 
       const isInterested = interestedUsers.some((a) => a.id === userId);
       const signedPosterUrl = await signPosterUrl(film.posterUrl);
-      const allRatings = await db
-        .select({ rating: filmRatings.rating, userId: filmRatings.userId })
-        .from(filmRatings)
-        .where(eq(filmRatings.filmId, film.id));
+      const allRatings = ratingsOf(film.id);
 
       const ratingCount = allRatings.length;
       const averageRating =
@@ -89,7 +83,7 @@ export default async function BoardPage() {
       const myRating =
         allRatings.find((rating) => rating.userId === userId)?.rating ?? null;
 
-      const poll = await getPollData(film.id, film.allowMultiVote, userId);
+      const poll = polls.get(film.id) ?? null;
 
       // For poll films the schedule is driven by the winning option; surface
       // that as the effective date/time so the board groups & sorts correctly.

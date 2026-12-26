@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getSessionActor } from "@/lib/authz";
 import { db } from "@/lib/db/client";
-import { films, attendees, users, filmRatings } from "@/lib/db/schema";
-import { eq, gte, or, isNull, sql } from "drizzle-orm";
+import { films } from "@/lib/db/schema";
+import { gte, or, isNull, sql } from "drizzle-orm";
+import { attendeesByFilm, ratingsByFilm } from "@/lib/film-batch";
 import { signPosterUrl } from "@/lib/s3";
 import { hasScreeningEnded } from "@/lib/screening-time";
 
@@ -35,28 +36,20 @@ export async function GET(req: NextRequest) {
     .limit(PAGE_SIZE)
     .offset(safePage * PAGE_SIZE);
 
+  const filmIds = pageFilms.map((film) => film.id);
+  const attendeesOf = await attendeesByFilm(filmIds);
+  const ratingsOf = await ratingsByFilm(filmIds);
+
   // For each film, get attendee information
   const filmsWithAttendees = await Promise.all(
     pageFilms.map(async (film) => {
-      const goingUsers = await db
-        .select({ id: users.id, name: users.name, email: users.email, image: users.image })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(sql`${attendees.filmId} = ${film.id} AND ${attendees.type} = 'going'`);
-
-      const interestedUsers = await db
-        .select({ id: users.id, name: users.name, email: users.email, image: users.image })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(sql`${attendees.filmId} = ${film.id} AND ${attendees.type} = 'interested'`);
+      const goingUsers = attendeesOf(film.id, "going");
+      const interestedUsers = attendeesOf(film.id, "interested");
 
       const isGoing = goingUsers.some((a) => a.id === currentUserId);
       const isInterested = interestedUsers.some((a) => a.id === currentUserId);
       const signedPosterUrl = await signPosterUrl(film.posterUrl);
-      const allRatings = await db
-        .select({ rating: filmRatings.rating, userId: filmRatings.userId })
-        .from(filmRatings)
-        .where(eq(filmRatings.filmId, film.id));
+      const allRatings = ratingsOf(film.id);
 
       const ratingCount = allRatings.length;
       const averageRating =

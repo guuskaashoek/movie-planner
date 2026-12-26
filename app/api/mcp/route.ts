@@ -263,6 +263,9 @@ export async function POST(req: NextRequest) {
     // Notifications (no id) get no response body at all.
     if (isNotification(message)) continue;
 
+    // The queries of a call never wait for anything, so without a pause a full batch would keep every other visitor waiting.
+    if (responses.length > 0) await new Promise((resolve) => setImmediate(resolve));
+
     try {
       responses.push(await dispatch(actor, message, negotiated));
     } catch (err) {

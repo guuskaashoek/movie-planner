@@ -4,8 +4,9 @@ import { auth, signOut } from "@/lib/auth";
 import { getSessionActor } from "@/lib/authz";
 import { MyFilmsClient } from "./MyFilmsClient";
 import { db } from "@/lib/db/client";
-import { films, attendees, users, pollOptions } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { films, users, pollOptions } from "@/lib/db/schema";
+import { groupBy } from "@/lib/batch";
+import { attendeesByFilm } from "@/lib/film-batch";
 import { signPosterUrl } from "@/lib/s3";
 
 export default async function MyFilmsPage() {
@@ -67,44 +68,40 @@ export default async function MyFilmsPage() {
     .from(films)
     .orderBy(films.date, films.startTime);
 
+  const filmIds = allFilms.map((film) => film.id);
+  const attendeesOf = await attendeesByFilm(filmIds);
+  const creators = new Map(
+    (
+      await db.select({ id: users.id, name: users.name, email: users.email, image: users.image }).from(users)
+    ).map(({ id, ...creator }) => [id, creator])
+  );
+  const optionRows = await db
+    .select({
+      filmId: pollOptions.filmId,
+      option: {
+        id: pollOptions.id,
+        date: pollOptions.date,
+        startTime: pollOptions.startTime,
+        endTime: pollOptions.endTime,
+      },
+    })
+    .from(pollOptions)
+    .orderBy(pollOptions.sortOrder, pollOptions.id);
+  const optionsByFilm = new Map(
+    [...groupBy(optionRows, (row) => row.filmId)].map(([filmId, rows]) => [filmId, rows.map((row) => row.option)])
+  );
+
   // For each film, get attendee information and creator info
   const filmsWithDetails = await Promise.all(
     allFilms.map(async (film) => {
-      // Get creator info
-      const [creator] = await db
-        .select({
-          name: users.name,
-          email: users.email,
-          image: users.image,
-        })
-        .from(users)
-        .where(eq(users.id, film.createdBy));
+      const creator = creators.get(film.createdBy)!;
 
-      // Get all attendees
-      const filmAttendees = await db
-        .select({
-          id: users.id,
-          name: users.name,
-          email: users.email,
-          image: users.image,
-        })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(eq(attendees.filmId, film.id));
+      const filmAttendees = attendeesOf(film.id);
 
       const isAttending = filmAttendees.some((a) => a.id === userId);
       const signedPosterUrl = await signPosterUrl(film.posterUrl);
 
-      const options = await db
-        .select({
-          id: pollOptions.id,
-          date: pollOptions.date,
-          startTime: pollOptions.startTime,
-          endTime: pollOptions.endTime,
-        })
-        .from(pollOptions)
-        .where(eq(pollOptions.filmId, film.id))
-        .orderBy(pollOptions.sortOrder, pollOptions.id);
+      const options = optionsByFilm.get(film.id) ?? [];
 
       return {
         ...film,

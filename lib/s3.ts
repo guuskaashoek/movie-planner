@@ -1,5 +1,6 @@
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { shortCache } from "@/lib/batch";
 import { isStorageUrl, storageKey } from "@/lib/storage-url";
 
 export const s3 = new S3Client({
@@ -13,6 +14,10 @@ export const s3 = new S3Client({
 });
 
 export const BUCKET_NAME = process.env.WASABI_BUCKET_NAME ?? "";
+
+// Signing costs about as much as a query, and a board signs every poster. A link that is a few minutes old
+// still works for nearly its whole lifetime, and an unchanged link lets the browser reuse the image it has.
+const signedUrls = shortCache<string>(10 * 60_000, 5000);
 
 export async function signPosterUrl(url: string | null, expiresIn: number = 3600): Promise<string | null> {
     if (!url) return null;
@@ -38,6 +43,10 @@ export async function signPosterUrl(url: string | null, expiresIn: number = 3600
             return url;
         }
 
+        const cacheKey = `${expiresIn} ${key}`;
+        const known = signedUrls.get(cacheKey);
+        if (known) return known;
+
         const command = new GetObjectCommand({
             Bucket: BUCKET_NAME,
             Key: key,
@@ -45,6 +54,7 @@ export async function signPosterUrl(url: string | null, expiresIn: number = 3600
 
         // Generate signed URL
         const signedUrl = await getSignedUrl(s3, command, { expiresIn });
+        signedUrls.set(cacheKey, signedUrl);
         return signedUrl;
     } catch (error) {
         console.error("Error signing URL:", error);

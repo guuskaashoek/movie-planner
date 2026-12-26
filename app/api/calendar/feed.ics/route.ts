@@ -1,10 +1,11 @@
 import { NextRequest } from "next/server";
 import { db } from "@/lib/db/client";
-import { films, attendees, users, boardSettings, pollOptions, pollVotes } from "@/lib/db/schema";
+import { films, attendees, boardSettings, pollOptions, pollVotes } from "@/lib/db/schema";
 import ical from "ical-generator";
 import { eq, inArray } from "drizzle-orm";
 import { signPosterUrl } from "@/lib/s3";
-import { getPollData } from "@/lib/poll";
+import { attendeesByFilm } from "@/lib/film-batch";
+import { getPolls } from "@/lib/poll";
 import { screeningInterval, shiftWallClock, wallClockDate } from "@/lib/screening-time";
 
 // Comma-separated list of emails that trigger the grape reminder when they are all attending.
@@ -72,6 +73,8 @@ export async function GET(req: NextRequest) {
   }
 
   const userFilms = await db.select().from(films).where(inArray(films.id, filmIds));
+  const attendeesOf = await attendeesByFilm(filmIds);
+  const polls = await getPolls(userFilms, userSettings.userId);
   const attendingFilmIds = new Set(userAttendees.map((a) => a.filmId));
 
   for (const film of userFilms) {
@@ -95,7 +98,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const poll = await getPollData(film.id, film.allowMultiVote, userSettings.userId);
+    const poll = polls.get(film.id);
 
     // Determine the effective screening date/time and who's attending.
     let date: string | null;
@@ -119,12 +122,7 @@ export async function GET(req: NextRequest) {
       date = film.date;
       startTime = film.startTime;
       endTime = film.endTime;
-      const rows = await db
-        .select({ name: users.name, email: users.email })
-        .from(attendees)
-        .innerJoin(users, eq(attendees.userId, users.id))
-        .where(eq(attendees.filmId, film.id));
-      attendeeList = rows;
+      attendeeList = attendeesOf(film.id);
     }
 
     // Determine the event date: Screening/poll Date > Release Date

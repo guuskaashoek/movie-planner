@@ -18,7 +18,9 @@ import { importPosterFromUrl, isOwnStorageUrl, PosterImportError } from "@/lib/i
 import { storageKey } from "@/lib/storage-url";
 import { isCalendarDate } from "@/lib/dates";
 import { hasScreeningEnded } from "@/lib/screening-time";
-import { getPollData } from "@/lib/poll";
+import { getPollData, getPolls } from "@/lib/poll";
+import { attendeesByFilm, ratingsByFilm } from "@/lib/film-batch";
+import { groupBy } from "@/lib/batch";
 import { getComments } from "@/lib/comments";
 import { publishLiveEvent } from "@/lib/live";
 import { buildTicketWallet, mayViewAdmissionTickets, ticketWindowOpen } from "@/lib/ticket-access";
@@ -210,38 +212,63 @@ async function resolveUserRef(ref: string | number): Promise<{
 // Reading films
 // ---------------------------------------------------------------------------
 
-export type FilmView = Awaited<ReturnType<typeof buildFilmView>>;
+type FilmRow = typeof films.$inferSelect;
 
-async function buildFilmView(
-  film: typeof films.$inferSelect,
-  actor: Actor,
-  opts: { includeComments?: boolean } = {}
-) {
-  const [creator] = await db
+/** The views of a list of films, with one query per kind of data for the whole list. */
+async function buildFilmViews(rows: FilmRow[], actor: Actor) {
+  const ids = rows.map((film) => film.id);
+  const creatorIds = [...new Set(rows.map((film) => film.createdBy))];
+  const creators = await db
     .select({ id: users.id, name: users.name, email: users.email, image: users.image })
     .from(users)
-    .where(eq(users.id, film.createdBy))
-    .limit(1);
-
-  const attendeeRows = await db
+    .where(inArray(users.id, creatorIds));
+  const attendeesOf = await attendeesByFilm(ids);
+  const ratingsOf = await ratingsByFilm(ids);
+  const polls = await getPolls(rows, actor.userId);
+  const ticketRows = await db
     .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      image: users.image,
-      type: attendees.type,
+      filmId: filmTickets.filmId,
+      ticket: {
+        id: filmTickets.id,
+        label: filmTickets.label,
+        hasQr: sql<boolean>`${filmTickets.qrPayload} is not null`,
+      },
     })
-    .from(attendees)
-    .innerJoin(users, eq(attendees.userId, users.id))
-    .where(eq(attendees.filmId, film.id));
+    .from(filmTickets)
+    .where(inArray(filmTickets.filmId, ids))
+    .orderBy(filmTickets.id);
+  const tickets = groupBy(ticketRows, (row) => row.filmId);
 
-  const going = attendeeRows.filter((a) => a.type === "going");
-  const interested = attendeeRows.filter((a) => a.type === "interested");
+  return Promise.all(
+    rows.map((film) =>
+      filmView(film, actor, {
+        creator: creators.find((user) => user.id === film.createdBy) ?? null,
+        going: attendeesOf(film.id, "going").map((user) => ({ ...user, type: "going" })),
+        interested: attendeesOf(film.id, "interested").map((user) => ({ ...user, type: "interested" })),
+        ratingRows: ratingsOf(film.id),
+        poll: polls.get(film.id) ?? null,
+        allTickets: (tickets.get(film.id) ?? []).map((row) => row.ticket),
+      })
+    )
+  );
+}
 
-  const ratingRows = await db
-    .select({ rating: filmRatings.rating, userId: filmRatings.userId })
-    .from(filmRatings)
-    .where(eq(filmRatings.filmId, film.id));
+type Person = { id: number; name: string | null; email: string; image: string | null };
+
+async function filmView(
+  film: FilmRow,
+  actor: Actor,
+  data: {
+    creator: Person | null;
+    going: (Person & { type: string })[];
+    interested: (Person & { type: string })[];
+    ratingRows: { rating: number; userId: number }[];
+    poll: Awaited<ReturnType<typeof getPollData>>;
+    /** Every ticket of the film; only shown to who may open them. */
+    allTickets: { id: number; label: string; hasQr: boolean }[];
+  }
+) {
+  const { creator, going, interested, ratingRows, poll } = data;
 
   const ratingCount = ratingRows.length;
   const averageRating =
@@ -249,7 +276,6 @@ async function buildFilmView(
       ? Math.round((ratingRows.reduce((s, r) => s + r.rating, 0) / ratingCount) * 100) / 100
       : null;
 
-  const poll = await getPollData(film.id, film.allowMultiVote, actor.userId);
   const winner = poll?.options.find((option) => option.isWinning) ?? null;
   // A poll is scheduled by its winning slot, which may end after midnight.
   const screening = poll
@@ -261,17 +287,7 @@ async function buildFilmView(
     votedForWinningPollOption:
       poll?.options.some((option) => option.isWinning && option.votedByMe) ?? false,
   });
-  const ticketRows = maySeeTickets
-    ? await db
-        .select({
-          id: filmTickets.id,
-          label: filmTickets.label,
-          hasQr: sql<boolean>`${filmTickets.qrPayload} is not null`,
-        })
-        .from(filmTickets)
-        .where(eq(filmTickets.filmId, film.id))
-        .orderBy(filmTickets.id)
-    : [];
+  const ticketRows = maySeeTickets ? data.allTickets : [];
 
   return {
     id: film.id,
@@ -300,7 +316,7 @@ async function buildFilmView(
     allowMultiVote: film.allowMultiVote,
     createdAt: Number(film.createdAt),
     createdBy: film.createdBy,
-    creator: creator ?? null,
+    creator,
     goingUsers: going,
     interestedUsers: interested,
     attendeeCount: going.length,
@@ -313,7 +329,6 @@ async function buildFilmView(
     poll,
     tickets: ticketRows,
     canManage: canManageFilm(actor, film),
-    ...(opts.includeComments ? { comments: await getComments(film.id) } : {}),
   };
 }
 
@@ -380,7 +395,7 @@ export async function listFilms(actor: Actor, options: ListFilmsOptions = {}) {
     .from(films)
     .where(where);
 
-  const items = await Promise.all(rows.map((f) => buildFilmView(f, actor)));
+  const items = rows.length > 0 ? await buildFilmViews(rows, actor) : [];
 
   return {
     films: items,
@@ -393,7 +408,8 @@ export async function listFilms(actor: Actor, options: ListFilmsOptions = {}) {
 
 export async function getFilm(actor: Actor, filmId: number) {
   const film = await loadFilm(filmId);
-  return buildFilmView(film, actor, { includeComments: true });
+  const [view] = await buildFilmViews([film], actor);
+  return { ...view, comments: await getComments(film.id) };
 }
 
 // ---------------------------------------------------------------------------
@@ -781,12 +797,12 @@ export async function listMyTickets(actor: Actor) {
     .where(and(eq(attendees.userId, actor.userId), eq(attendees.type, "going")));
   const going = new Set(goingRows.map((row) => row.filmId));
 
-  const pollByFilm = new Map<number, Awaited<ReturnType<typeof getPollData>>>();
+  const pollByFilm = await getPolls(
+    rows.map((row) => ({ id: row.filmId, allowMultiVote: row.allowMultiVote })),
+    actor.userId
+  );
   const walletRows = [];
   for (const row of rows) {
-    if (!pollByFilm.has(row.filmId)) {
-      pollByFilm.set(row.filmId, await getPollData(row.filmId, row.allowMultiVote, actor.userId));
-    }
     const poll = pollByFilm.get(row.filmId) ?? null;
     const winner = poll?.options.find((option) => option.isWinning) ?? null;
     walletRows.push({

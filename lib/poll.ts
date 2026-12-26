@@ -1,6 +1,7 @@
 import { db } from "@/lib/db/client";
 import { pollOptions, pollVotes, users } from "@/lib/db/schema";
 import { eq, inArray } from "drizzle-orm";
+import { groupBy, inChunks } from "@/lib/batch";
 
 export type PollVoter = {
   id: number;
@@ -56,25 +57,45 @@ function pickWinner(
   return winner?.id ?? null;
 }
 
-/**
- * Load the poll for a film. Returns null when the film has no poll options.
- */
+/** Load the poll for a film. Returns null when the film has no poll options. */
 export async function getPollData(
   filmId: number,
   allowMultiVote: boolean,
   currentUserId: number | null
 ): Promise<PollData | null> {
-  const options = await db
-    .select()
-    .from(pollOptions)
-    .where(eq(pollOptions.filmId, filmId))
-    .orderBy(pollOptions.sortOrder, pollOptions.id);
+  return (await getPolls([{ id: filmId, allowMultiVote }], currentUserId)).get(filmId) ?? null;
+}
 
-  if (options.length === 0) return null;
+/** The polls of a list of films, by film id. Films without poll options are left out. */
+export async function getPolls(
+  films: { id: number; allowMultiVote: boolean }[],
+  currentUserId: number | null
+): Promise<Map<number, PollData>> {
+  const options = await inChunks(films.map((film) => film.id), (ids) =>
+    db
+      .select()
+      .from(pollOptions)
+      .where(inArray(pollOptions.filmId, ids))
+      .orderBy(pollOptions.sortOrder, pollOptions.id)
+  );
+  const votes = await inChunks(options.map((option) => option.id), votesFor);
+  const optionsByFilm = groupBy(options, (option) => option.filmId);
+  const votesByOption = groupBy(votes, (vote) => vote.optionId);
 
-  const optionIds = options.map((o) => o.id);
+  const polls = new Map<number, PollData>();
+  for (const film of films) {
+    const own = optionsByFilm.get(film.id);
+    if (!own) continue;
+    const ownVotes = own.flatMap((option) => votesByOption.get(option.id) ?? []);
+    polls.set(film.id, buildPoll(own, ownVotes, film.allowMultiVote, currentUserId));
+  }
+  return polls;
+}
 
-  const voteRows = await db
+type VoteRow = Awaited<ReturnType<typeof votesFor>>[number];
+
+async function votesFor(optionIds: number[]) {
+  return db
     .select({
       optionId: pollVotes.optionId,
       userId: users.id,
@@ -84,8 +105,16 @@ export async function getPollData(
     })
     .from(pollVotes)
     .innerJoin(users, eq(pollVotes.userId, users.id))
-    .where(inArray(pollVotes.optionId, optionIds));
+    .where(inArray(pollVotes.optionId, optionIds))
+    .orderBy(pollVotes.optionId, pollVotes.userId);
+}
 
+function buildPoll(
+  options: (typeof pollOptions.$inferSelect)[],
+  voteRows: VoteRow[],
+  allowMultiVote: boolean,
+  currentUserId: number | null
+): PollData {
   const votersByOption = new Map<number, PollVoter[]>();
   const distinctVoters = new Set<number>();
   for (const row of voteRows) {
