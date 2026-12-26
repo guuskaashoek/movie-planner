@@ -12,9 +12,8 @@ const DEADLINE = 2 * 60 * 1000;
 const NO_BODY = new Set(["GET", "HEAD", "OPTIONS"]);
 
 // Caddy sets X-Real-IP itself and is the only way in from outside. One IPv6 connection has a whole /64.
-function visitor(req) {
-  const header = req.headers["x-real-ip"];
-  const ip = String((Array.isArray(header) ? header[0] : header) || req.socket.remoteAddress || "unknown").trim().toLowerCase().slice(0, 64);
+export function visitor(header, fallback) {
+  const ip = String((Array.isArray(header) ? header[0] : header) || fallback || "unknown").trim().toLowerCase().slice(0, 64);
   const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip);
   if (v4) return v4[1];
   if (!ip.includes(":")) return ip;
@@ -37,7 +36,7 @@ export function createBodyBudget({ maxBody, perVisitor, total, deadline = DEADLI
     const declared = Number(req.headers["content-length"] || 0);
     if (!chunked && !(declared > 0)) return true;
     const cost = Math.max(MIN_COST, chunked ? maxBody : Math.min(declared, maxBody));
-    const who = visitor(req);
+    const who = visitor(req.headers["x-real-ip"], req.socket.remoteAddress);
     const mine = open.get(who) || 0;
     if (mine + cost > perVisitor || all + cost > total) return false;
     open.set(who, mine + cost);
@@ -59,7 +58,7 @@ export function createBodyBudget({ maxBody, perVisitor, total, deadline = DEADLI
 
   /** Answers 429 and closes: the unread body must not be parsed as the next request. */
   function refuse(res) {
-    const body = JSON.stringify({ error: "busy", message: "Too many uploads at once. Try again in a moment." });
+    const body = JSON.stringify({ error: "busy", message: "Too many requests at once. Try again in a moment." });
     res.writeHead(429, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "Retry-After": "5", Connection: "close" });
     res.end(body, () => res.socket?.destroy());
   }
