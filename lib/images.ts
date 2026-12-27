@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { s3, BUCKET_NAME } from "@/lib/s3";
+import { hasSaneSize } from "@/lib/image-size";
 import { isStorageUrl } from "@/lib/storage-url";
 import { parsePublicUrl, safeGet, TooLargeError, UnsafeUrlError, type SafeResponse } from "@/lib/safe-fetch";
 
@@ -68,10 +69,14 @@ export function sniffImageType(buf: Buffer): ImageKind | null {
   return null;
 }
 
-/** Store bytes in the bucket under a flat `<uuid>.<ext>` key and return its URL. */
+/** Throws a PosterImportError for a picture no browser should be asked to show. Store bytes in the bucket under a flat `<uuid>.<ext>` key and return its URL. */
 export async function storePoster(body: Buffer, kind: ImageKind): Promise<string> {
   if (!BUCKET_NAME) {
     throw new Error("Storage bucket is not configured (WASABI_BUCKET_NAME)");
+  }
+
+  if (!(await hasSaneSize(body))) {
+    throw new PosterImportError("That image is damaged or has too many pixels (max 50 megapixels)");
   }
 
   // Keys must stay flat: signPosterUrl() and the OG image route recover the key

@@ -6,6 +6,7 @@ import { isCrossOriginWrite } from "@/lib/same-origin";
 import {
   ALLOWED_UPLOAD_TYPES,
   MAX_POSTER_BYTES,
+  PosterImportError,
   sniffImageType,
   storePoster,
 } from "@/lib/images";
@@ -74,7 +75,10 @@ export async function POST(req: NextRequest) {
     return new NextResponse("Bucket not configured", { status: 500 });
   }
 
-  const url = await storePoster(body, kind);
-
-  return NextResponse.json({ url });
+  try {
+    return NextResponse.json({ url: await storePoster(body, kind) });
+  } catch (err) {
+    if (err instanceof PosterImportError) return new NextResponse(err.message, { status: 400 });
+    throw err;
+  }
 }
