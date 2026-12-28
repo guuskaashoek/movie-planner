@@ -16,6 +16,8 @@ export type Actor = {
   role: "user" | "admin";
   isAdmin: boolean;
   via: "session" | "apiKey";
+  /** The API key used, so a long call can check that it was not revoked meanwhile. */
+  keyId?: number;
 };
 
 /**
@@ -105,6 +107,7 @@ async function actorFromToken(token: string): Promise<Actor | null> {
     role,
     isAdmin: role === "admin",
     via: "apiKey",
+    keyId: row.keyId,
   };
 }
 
@@ -170,6 +173,32 @@ export async function getSessionActor(): Promise<Actor | null> {
     isAdmin: role === "admin",
     via: "session",
   };
+}
+
+/**
+ * The same actor as the database knows them now, or null once the member is
+ * gone or the key revoked. An actor is a snapshot from the start of a request;
+ * a batch of tool calls or an image download can outlive the rights in it.
+ */
+export async function currentActor(actor: Actor): Promise<Actor | null> {
+  const [row] = await db
+    .select({ email: users.email, name: users.name, role: users.role })
+    .from(users)
+    .where(eq(users.id, actor.userId))
+    .limit(1);
+  if (!row) return null;
+
+  if (actor.keyId !== undefined) {
+    const [key] = await db
+      .select({ id: apiKeys.id })
+      .from(apiKeys)
+      .where(and(eq(apiKeys.id, actor.keyId), isNull(apiKeys.revokedAt)))
+      .limit(1);
+    if (!key) return null;
+  }
+
+  const role = resolveRole(row.email, row.role);
+  return { ...actor, ...row, role, isAdmin: role === "admin" };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getApiKeyActor, type Actor } from "@/lib/authz";
+import { currentActor, getApiKeyActor, type Actor } from "@/lib/authz";
 import { ServiceError } from "@/lib/films";
 import { findTool, toolsFor } from "@/lib/mcp/tools";
 import { readCappedBody } from "@/lib/body-limit";
@@ -24,6 +24,12 @@ const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 const MAX_MCP_BODY = 1024 * 1024;
 const MAX_BATCH = 50;
+/**
+ * Text one batch may answer with. Fifty films with a long discussion came to
+ * hundreds of megabytes, built in one go while everybody else waited. The call
+ * that crosses the line is still answered, the ones after it are not run.
+ */
+const MAX_BATCH_TEXT = 4 * 1024 * 1024;
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -197,6 +203,11 @@ async function dispatch(actor: Actor, message: JsonRpcRequest, negotiated: { ver
   }
 }
 
+function textLength(answer: Awaited<ReturnType<typeof dispatch>>): number {
+  const content = "result" in answer ? (answer.result as { content?: { text?: string }[] }).content : undefined;
+  return content?.reduce((sum, part) => sum + (part.text?.length ?? 0), 0) ?? 0;
+}
+
 function isNotification(message: JsonRpcRequest): boolean {
   return message.id === undefined || message.id === null;
 }
@@ -252,6 +263,7 @@ export async function POST(req: NextRequest) {
   }
 
   const responses = [];
+  let text = 0;
   for (const message of messages) {
     if (!message || typeof message !== "object" || typeof message.method !== "string") {
       responses.push(
@@ -266,8 +278,23 @@ export async function POST(req: NextRequest) {
     // The queries of a call never wait for anything, so without a pause a full batch would keep every other visitor waiting.
     if (responses.length > 0) await new Promise((resolve) => setImmediate(resolve));
 
+    if (text > MAX_BATCH_TEXT) {
+      responses.push(
+        rpcError(message.id ?? null, ERROR_CODES.internal, "Not run: this batch already has a very large answer. Send this call again on its own.")
+      );
+      continue;
+    }
+
     try {
-      responses.push(await dispatch(actor, message, negotiated));
+      // Calls run one after the other and may take minutes; a key revoked or an admin demoted meanwhile counts at once.
+      const now = await currentActor(actor);
+      if (!now) {
+        responses.push(rpcError(message.id ?? null, ERROR_CODES.invalidRequest, "Unauthorized: this API key no longer works"));
+        continue;
+      }
+      const answer = await dispatch(now, message, negotiated);
+      responses.push(answer);
+      text += textLength(answer);
     } catch (err) {
       console.error("[mcp] dispatch failed:", err);
       responses.push(

@@ -1,4 +1,4 @@
-import { getSessionActor } from "@/lib/authz";
+import { currentActor, getSessionActor } from "@/lib/authz";
 import { openLiveStream } from "@/lib/live";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export async function GET() {
   const actor = await getSessionActor();
   if (!actor) return new Response("Unauthorized", { status: 401 });
 
-  const stream = openLiveStream(actor.userId);
+  const stream = openLiveStream(actor.userId, async () => (await currentActor(actor)) !== null);
   if (!stream) return new Response("Too many open pages", { status: 429 });
 
   return new Response(stream, {

@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
-import { auth, signIn } from "@/lib/auth";
+import { signIn } from "@/lib/auth";
+import { getSessionActor } from "@/lib/authz";
 
 export default async function Home() {
-  const session = await auth();
-
-  if (session?.user) {
+  // Not auth(): the cookie of a removed member stays valid, and the board would send them straight back here.
+  if (await getSessionActor()) {
     redirect("/board");
   }
 

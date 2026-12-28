@@ -25,7 +25,7 @@ import { getComments } from "@/lib/comments";
 import { publishLiveEvent } from "@/lib/live";
 import { buildTicketWallet, mayViewAdmissionTickets, ticketWindowOpen } from "@/lib/ticket-access";
 import { decodeQrPayload, qrSvg } from "@/lib/ticket-qr";
-import { type Actor, canManageFilm, canManageComment, resolveRole } from "@/lib/authz";
+import { type Actor, canManageFilm, canManageComment, currentActor, resolveRole } from "@/lib/authz";
 import {
   DEFAULT_POST_CREDIT,
   PostCreditError,
@@ -177,6 +177,13 @@ async function loadManageableFilm(actor: Actor, filmId: number) {
     );
   }
   return film;
+}
+
+/** Fetching an image can take minutes. Whoever lost their rights in that time may not write any more. */
+async function actorAfterImport(actor: Actor): Promise<Actor> {
+  const now = await currentActor(actor);
+  if (!now) throw new ServiceError("Your access was removed while the image was being fetched", 401);
+  return now;
 }
 
 function requireAdmin(actor: Actor) {
@@ -528,6 +535,11 @@ export async function createFilm(actor: Actor, input: CreateFilmInput) {
   const backdropUrl = normalise(input.backdropUrl)
     ? (await importImage(input.backdropUrl!)).url : null;
 
+  if (posterUrl || backdropUrl) {
+    const now = await actorAfterImport(actor);
+    if (createdBy !== now.userId) requireAdmin(now);
+  }
+
   const [inserted] = await db
     .insert(films)
     .values({
@@ -591,7 +603,7 @@ export type UpdateFilmInput = Partial<
 >;
 
 export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilmInput) {
-  const existing = await loadManageableFilm(actor, filmId);
+  await loadManageableFilm(actor, filmId);
 
   assertDate(patch.date, "date");
   assertDate(patch.releaseDate, "releaseDate");
@@ -607,10 +619,19 @@ export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilm
     if (typeof patch.isMajorRelease !== "boolean") throw new ServiceError("isMajorRelease must be a boolean", 400);
     update.isMajorRelease = patch.isMajorRelease;
   }
+  // Images first: whatever is read or checked after them is still true when the film is written.
   if (patch.backdropUrl !== undefined) {
     const raw = normalise(patch.backdropUrl);
     update.backdropUrl = raw ? (await importImage(raw)).url : null;
   }
+  if (patch.posterUrl !== undefined) {
+    const raw = normalise(patch.posterUrl);
+    update.posterUrl = raw ? (await importImage(raw)).url : null;
+  }
+  const existing = await loadManageableFilm(
+    update.backdropUrl || update.posterUrl ? await actorAfterImport(actor) : actor,
+    filmId
+  );
 
   if (patch.title !== undefined) {
     const title = normalise(patch.title);
@@ -639,11 +660,6 @@ export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilm
     update.postCreditNote = credits.postCreditNote;
   }
 
-  if (patch.posterUrl !== undefined) {
-    const raw = normalise(patch.posterUrl);
-    update.posterUrl = raw ? (await importImage(raw)).url : null;
-  }
-
   if (Object.keys(update).length === 0) {
     throw new ServiceError("No fields to update were provided", 400);
   }
@@ -657,6 +673,7 @@ export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilm
 export async function setFilmPoster(actor: Actor, filmId: number, url: string) {
   await loadManageableFilm(actor, filmId);
   const imported = await importImage(url);
+  await loadManageableFilm(await actorAfterImport(actor), filmId);
   await db.update(films).set({ posterUrl: imported.url }).where(eq(films.id, filmId));
   publishLiveEvent({ topic: "film", filmId });
   return {
@@ -673,6 +690,16 @@ export async function setFilmPoster(actor: Actor, filmId: number, url: string) {
 const MAX_TICKETS_PER_FILM = 50;
 const MAX_COMMENTS_PER_FILM = 1000;
 
+async function assertRoomForTicket(filmId: number) {
+  const [{ n }] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(filmTickets)
+    .where(eq(filmTickets.filmId, filmId));
+  if (Number(n) >= MAX_TICKETS_PER_FILM) {
+    throw new ServiceError(`A film can hold at most ${MAX_TICKETS_PER_FILM} tickets. Delete one first.`, 400);
+  }
+}
+
 export async function addFilmTicket(
   actor: Actor,
   filmId: number,
@@ -683,18 +710,20 @@ export async function addFilmTicket(
   if (label.length > 80) throw new ServiceError("Ticket label may be at most 80 characters", 400);
   const rawUrl = normalise(input.imageUrl);
   if (!rawUrl) throw new ServiceError("imageUrl is required", 400);
-  const [{ n: ticketCount }] = await db
-    .select({ n: sql<number>`count(*)` })
-    .from(filmTickets)
-    .where(eq(filmTickets.filmId, filmId));
-  if (Number(ticketCount) >= MAX_TICKETS_PER_FILM) {
-    throw new ServiceError(`A film can hold at most ${MAX_TICKETS_PER_FILM} tickets. Delete one first.`, 400);
-  }
-  const imported = await importImage(rawUrl);
-  const scanned = imported.body ? await decodeQrPayload(imported.body) : null;
   const supplied = normalise(input.qrPayload);
   if (supplied && supplied.length > 2048) {
     throw new ServiceError("qrPayload may be at most 2048 characters", 400);
+  }
+  await assertRoomForTicket(filmId);
+  const imported = await importImage(rawUrl);
+  const scanned = imported.body ? await decodeQrPayload(imported.body) : null;
+  try {
+    await loadManageableFilm(await actorAfterImport(actor), filmId);
+    await assertRoomForTicket(filmId);
+  } catch (err) {
+    // No ticket will point at this photo, so it must not stay in the bucket.
+    if (!imported.reused) await discardTicketImages([imported.url]);
+    throw err;
   }
   const qrPayload = scanned ?? supplied ?? null;
   const [ticket] = await db

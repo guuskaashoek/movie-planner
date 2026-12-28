@@ -26,8 +26,15 @@ export const MAX_UNREAD = 100;
 
 const openStreams = new Map<number, number>();
 
-/** A server-sent event stream for one member, or null when that member has too many open. */
-export function openLiveStream(userId: number, pingMs = 15000): ReadableStream<Uint8Array> | null {
+/**
+ * A server-sent event stream for one member, or null when that member has too many open.
+ * `stillMember` is asked at every ping: a stream can stay open for days, a membership may not.
+ */
+export function openLiveStream(
+  userId: number,
+  stillMember: () => Promise<boolean>,
+  pingMs = 15000
+): ReadableStream<Uint8Array> | null {
   if ((openStreams.get(userId) ?? 0) >= MAX_STREAMS_PER_MEMBER) return null;
   openStreams.set(userId, (openStreams.get(userId) ?? 0) + 1);
 
@@ -64,7 +71,13 @@ export function openLiveStream(userId: number, pingMs = 15000): ReadableStream<U
       };
 
       send({ ok: true }, "connected");
-      ping = setInterval(() => send({ t: Date.now() }, "ping"), pingMs);
+      ping = setInterval(async () => {
+        // A database that fails for a moment is no reason to drop everybody.
+        if (await stillMember().catch(() => true)) return send({ t: Date.now() }, "ping");
+        if (closed) return;
+        cleanup();
+        controller.close();
+      }, pingMs);
       unsubscribe = subscribeLiveEvents((event) => send(event, "update"));
     },
     cancel() {
