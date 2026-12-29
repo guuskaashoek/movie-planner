@@ -11,6 +11,10 @@ export const s3 = new S3Client({
         accessKeyId: process.env.WASABI_ACCESS_KEY ?? "",
         secretAccessKey: process.env.WASABI_SECRET_KEY ?? "",
     },
+    // Without these a bucket that accepts a connection and never answers kept an upload waiting for good.
+    // socketTimeout is silence, not the length of a transfer.
+    maxAttempts: 2,
+    requestHandler: { connectionTimeout: 5_000, socketTimeout: 15_000 },
 });
 
 export const BUCKET_NAME = process.env.WASABI_BUCKET_NAME ?? "";
