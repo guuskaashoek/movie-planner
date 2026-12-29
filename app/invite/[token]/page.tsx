@@ -12,10 +12,11 @@ import { getPollData } from "@/lib/poll";
 import { CommentsSection } from "@/app/components/CommentsSection";
 import { getComments } from "@/lib/comments";
 import { publicBaseUrl } from "@/lib/films";
+import { dayDate } from "@/lib/dates";
 import type { Metadata } from "next";
 
 function formatDate(dateStr: string) {
-  const d = new Date(dateStr);
+  const d = dayDate(dateStr);
   return d.toLocaleDateString("en-US", {
     weekday: "long",
     year: "numeric",

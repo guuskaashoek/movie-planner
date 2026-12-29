@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, isToday, addMonths, subMonths } from "date-fns";
 import classNames from "classnames";
 import { PostCreditBadge } from "@/app/components/PostCreditBadge";
+import { messageOf, send, sendJson } from "@/app/components/request";
+import { useUnsaved } from "@/app/components/useUnsaved";
+import { Notice } from "@/app/components/Notice";
+import { dayDate } from "@/lib/dates";
 import { POST_CREDIT_NOTE_MAX, type PostCreditStatus } from "@/lib/post-credits";
 
 const FORMAT_OPTIONS = ["IMAX", "4DX", "ScreenX", "3D", "2D", "Dolby Cinema", "Laser Ultra"];
@@ -44,7 +48,10 @@ type FilmUpdateBody = {
   midCreditCount?: number | null;
   endCreditCount?: number | null;
   postCreditNote?: string | null;
+  poll?: { allowMultiVote: boolean; options: PollOptionPayload[]; knownIds: number[] };
 };
+
+type PollOptionPayload = { id?: number; date: string; startTime: string | null; endTime: string | null };
 
 type Film = {
   id: number;
@@ -104,7 +111,7 @@ function CustomDatePicker({
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Parse current value or default to today
-  const currentDate = value ? new Date(value) : null;
+  const currentDate = value ? dayDate(value) : null;
   const [viewDate, setViewDate] = useState(currentDate || new Date());
 
   useEffect(() => {
@@ -144,14 +151,18 @@ function CustomDatePicker({
       </label>
       <div className="relative">
         <div
-          onClick={() => setIsOpen(!isOpen)}
+          onClick={() => {
+            // Open on the month of the chosen day, also after another film was loaded into the form.
+            if (!isOpen) setViewDate(currentDate ?? new Date());
+            setIsOpen(!isOpen);
+          }}
           className={classNames(
             "flex w-full cursor-pointer items-center justify-between rounded-lg border bg-zinc-950 px-4 py-3 text-sm transition-all hover:bg-zinc-900",
             isOpen ? "border-blue-500 ring-1 ring-blue-500" : "border-zinc-700"
           )}
         >
           <span className={value ? "text-zinc-100" : "text-zinc-500"}>
-            {value ? format(new Date(value), "MMMM d, yyyy") : "Select date..."}
+            {value ? format(dayDate(value), "MMMM d, yyyy") : "Select date..."}
           </span>
           <div className="flex items-center gap-2">
             {value && optional && (
@@ -203,7 +214,7 @@ function CustomDatePicker({
               {paddingDays.map((_, i) => <div key={`pad-${i}`} />)}
 
               {days.map(day => {
-                const isSelected = value ? isSameDay(day, new Date(value)) : false;
+                const isSelected = value ? isSameDay(day, dayDate(value)) : false;
                 const isViewMonth = isSameMonth(day, viewDate);
                 const isCurrent = isToday(day);
 
@@ -366,18 +377,18 @@ function FilmRow({
           <div className="space-y-0.5">
             {film.date ? (
               <p className="text-xs text-zinc-500">
-                Screening: {format(new Date(film.date), "dd MMM yyyy")}
+                Screening: {format(dayDate(film.date), "dd MMM yyyy")}
               </p>
             ) : film.releaseDate ? (
               <p className="text-xs text-zinc-500">
-                Released: {format(new Date(film.releaseDate), "dd MMM yyyy")}
+                Released: {format(dayDate(film.releaseDate), "dd MMM yyyy")}
               </p>
             ) : (
               <p className="text-xs text-zinc-500">Date TBD</p>
             )}
             {film.ticketsOnSaleDate && (
               <p className="text-xs text-amber-400/80">
-                Tickets: {format(new Date(film.ticketsOnSaleDate), "dd MMM yyyy")}
+                Tickets: {format(dayDate(film.ticketsOnSaleDate), "dd MMM yyyy")}
                 {film.ticketsOnSaleTime ? ` · ${film.ticketsOnSaleTime}` : ""}
               </p>
             )}
@@ -470,6 +481,16 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
   // Track original state to detect changes
   const [originalForm, setOriginalForm] = useState<FormState>(initialFormState);
 
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const isDirty = !!form.posterFile || JSON.stringify(form) !== JSON.stringify(originalForm);
+  useUnsaved(isDirty);
+  // What a retry needs: the poster that is already uploaded, and the id of the request that got no answer.
+  const uploaded = useRef<{ file: File; url: string } | null>(null);
+  const attempt = useRef<{ body: string; requestId: string } | null>(null);
+
+  const mayDrop = () => !isDirty || confirm("Drop what you typed? It is not saved yet.");
+
   const today = new Date().toISOString().split("T")[0];
 
   // Films I may manage: my own, or every film when I am an admin.
@@ -556,11 +577,33 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
+    setSaved(null);
     if (form.pollEnabled && form.pollOptions.filter((o) => o.date).length === 0) {
-      alert("Add at least one date option to your poll.");
+      setError("Add at least one date option to your poll.");
       return;
     }
 
+    // A poll replaces the fixed screening date/time.
+    const slot = ({ id, date, startTime, endTime }: PollDraft): PollOptionPayload => ({
+      id,
+      date,
+      startTime: startTime || null,
+      endTime: endTime || null,
+    });
+    const pollOptions = form.pollEnabled ? form.pollOptions.filter((o) => o.date).map(slot) : [];
+    const oldOptions = originalForm.pollOptions.map(slot);
+    const pollChanged =
+      JSON.stringify(pollOptions) !== JSON.stringify(oldOptions) ||
+      (form.pollEnabled && form.allowMultiVote !== originalForm.allowMultiVote);
+    const kept = new Set(pollOptions.map((o) => JSON.stringify(o)));
+    if (
+      oldOptions.some((o) => !kept.has(JSON.stringify(o))) &&
+      !confirm("Votes on poll times you removed or changed will be deleted. Save?")
+    ) {
+      return;
+    }
+
+    setError(null);
     setLoading(true);
     try {
       let posterUrl = form.currentPosterUrl;
@@ -568,27 +611,18 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
 
       // Upload new poster if selected
       if (form.posterFile) {
-        const fd = new FormData();
-        fd.append("file", form.posterFile);
-        const uploadRes = await fetch("/api/upload", {
-          method: "POST",
-          body: fd,
-        });
-        if (!uploadRes.ok) throw new Error("Upload failed");
-        const uploadJson = (await uploadRes.json()) as { url: string };
-        posterUrl = uploadJson.url;
+        if (uploaded.current?.file !== form.posterFile) {
+          const fd = new FormData();
+          fd.append("file", form.posterFile);
+          const uploadRes = await send("/api/upload", { method: "POST", body: fd });
+          uploaded.current = { file: form.posterFile, url: ((await uploadRes.json()) as { url: string }).url };
+        }
+        posterUrl = uploaded.current.url;
         posterChanged = true;
       } else if (form.currentPosterUrl !== originalForm.currentPosterUrl) {
         // Poster was removed or changed without upload (e.g. if we supported selecting from library)
         posterChanged = true;
       }
-
-      // A poll replaces the fixed screening date/time.
-      const pollOptionsToSave = form.pollEnabled
-        ? form.pollOptions.filter((o) => o.date)
-        : [];
-
-      let filmId: number;
 
       if (isEditing) {
         // UPDATE existing film - Only send changed fields
@@ -597,12 +631,21 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
         if (isModified('title')) body.title = form.title;
         if (isModified('releaseDate')) body.releaseDate = form.releaseDate || null;
 
-        if (form.pollEnabled) {
+        // Only what changed: a poll someone else added a time to, or voted on, stays as it is.
+        if (pollChanged) {
+          body.poll = {
+            allowMultiVote: form.allowMultiVote,
+            options: pollOptions,
+            knownIds: oldOptions.flatMap((o) => o.id ?? []),
+          };
+        }
+
+        if (form.pollEnabled && pollChanged) {
           // Poll drives scheduling, so clear any fixed date/time.
           body.date = null;
           body.startTime = null;
           body.endTime = null;
-        } else {
+        } else if (!form.pollEnabled) {
           if (isModified('date')) body.date = form.date || null;
           if (isModified('startTime') || isModified('date')) body.startTime = form.date ? (form.startTime || null) : null;
           if (isModified('endTime') || isModified('date')) body.endTime = form.date ? (form.endTime || null) : null;
@@ -642,14 +685,8 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
         }
 
         if (Object.keys(body).length > 0) {
-          const res = await fetch(`/api/films/${isEditing}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (!res.ok) throw new Error((await res.text()) || "Update failed");
+          await sendJson(`/api/films/${isEditing}`, "PUT", body);
         }
-        filmId = isEditing;
       } else {
         // CREATE new film - Send all fields
         const body = {
@@ -669,58 +706,46 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
           midCreditCount: form.postCreditStatus === "yes" ? formCreditCount(form.midCreditCount) : null,
           endCreditCount: form.postCreditStatus === "yes" ? formCreditCount(form.endCreditCount) : null,
           postCreditNote: form.postCreditNote.trim() || null,
+          allowMultiVote: form.pollEnabled && form.allowMultiVote,
+          pollOptions,
         };
 
-        const res = await fetch("/api/films", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) throw new Error((await res.text()) || "Create failed");
-        const created = (await res.json()) as { film: { id: number } };
-        filmId = created.film.id;
+        // The answer can get lost after the film was made. The same film sent again keeps its id, so it is made once.
+        const unsent = JSON.stringify(body);
+        if (attempt.current?.body !== unsent) attempt.current = { body: unsent, requestId: crypto.randomUUID() };
+        await sendJson("/api/films", "POST", { ...body, requestId: attempt.current.requestId });
+        attempt.current = null;
       }
 
-      // Save (or clear) the poll. Sending the existing option ids preserves
-      // their votes; omitted options are removed and start fresh if re-added.
-      const hadPoll = originalForm.pollOptions.length > 0;
-      if (form.pollEnabled || hadPoll) {
-        const pollRes = await fetch(`/api/films/${filmId}/poll`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            allowMultiVote: form.allowMultiVote,
-            options: pollOptionsToSave.map((o) => ({
-              id: o.id,
-              date: o.date,
-              startTime: o.startTime || null,
-              endTime: o.endTime || null,
-            })),
-          }),
-        });
-        if (!pollRes.ok) throw new Error("Poll save failed");
-      }
-
+      setSaved(`${isEditing ? "Saved" : "Added"}: ${form.title}`);
       router.refresh();
       resetForm();
     } catch (err) {
-      console.error(err);
-      alert(err instanceof Error && err.message ? err.message : "Something went wrong. Please try again.");
+      setError(messageOf(err));
     } finally {
       setLoading(false);
     }
   }
 
   async function handleDelete(id: number) {
-    if (!confirm("Are you sure you want to delete this film?")) return;
-    const res = await fetch(`/api/films/${id}`, { method: "DELETE" });
-    if (res.ok) {
+    const film = films.find((f) => f.id === id);
+    if (!confirm(`Delete "${film?.title}" for everyone? Its poll, comments and ratings go with it.`)) return;
+    setError(null);
+    try {
+      await send(`/api/films/${id}`, { method: "DELETE" });
       router.refresh();
       setFilms((prev) => prev.filter((f) => f.id !== id));
+      // The form would otherwise keep offering to save a film that is gone.
+      if (isEditing === id) resetForm();
+    } catch (err) {
+      setError(messageOf(err));
     }
   }
 
   function handleEdit(film: Film) {
+    if (!mayDrop()) return;
+    setError(null);
+    setSaved(null);
     setIsEditing(film.id);
     const draftOptions: PollDraft[] = (film.pollOptions ?? []).map((o) => ({
       id: o.id,
@@ -779,6 +804,7 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
 
   return (
     <div className="page-frame space-y-12">
+      <Notice onClose={() => setError(null)}>{error}</Notice>
       {/* --- FORM SECTION --- */}
       <section className="relative overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 backdrop-blur-sm transition-all hover:bg-zinc-900/60 sm:p-8">
         <div className="mb-8">
@@ -792,7 +818,9 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit}>
+          {/* Locked while saving: the form is emptied afterwards. */}
+          <fieldset disabled={loading} className="min-w-0 space-y-6">
           <div className="space-y-2">
             <label className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-zinc-500">
               <span>Film Title <span className="text-red-400">*</span></span>
@@ -1214,7 +1242,7 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
             {isEditing && (
               <button
                 type="button"
-                onClick={resetForm}
+                onClick={() => mayDrop() && resetForm()}
                 className="flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm font-semibold text-zinc-300 hover:bg-zinc-800 hover:text-white transition-all shadow-sm"
               >
                 Cancel
@@ -1234,6 +1262,8 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
                   : "Add Film"}
             </button>
           </div>
+          <p role="status" className="text-sm text-lime-200">{saved}</p>
+          </fieldset>
         </form>
       </section>
 

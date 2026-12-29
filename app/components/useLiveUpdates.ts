@@ -1,8 +1,43 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { hasUnsaved } from "./useUnsaved";
 
-export function useLiveUpdates(onUpdate: () => void, enabled = true) {
+/**
+ * Keep the page in step with what others do. Returns true once the visitor turns out to be signed out
+ * while the page still holds unsaved text.
+ *
+ * router.refresh() is only safe when the server answers: without a connection, or during a deploy, Next.js
+ * falls back to loading the page for real, and a browser error page replaces it with everything typed on it.
+ */
+export function useLiveRefresh(enabled = true): boolean {
+  const router = useRouter();
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
+
+  const refresh = useCallback(() => {
+    if (pending.current) return;
+    pending.current = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/session", { cache: "no-store" });
+        const out = res.status === 401;
+        // Signed out with nothing to lose: the refresh leads to the sign-in page.
+        if (res.ok || (out && !hasUnsaved())) router.refresh();
+        setSignedOut(out);
+      } catch {
+        // No connection. The next event, focus or 30-second round tries again.
+      } finally {
+        pending.current = null;
+      }
+    }, 350);
+  }, [router]);
+
+  useLiveUpdates(refresh, enabled);
+  return signedOut;
+}
+
+function useLiveUpdates(onUpdate: () => void, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let src: EventSource | null = null;

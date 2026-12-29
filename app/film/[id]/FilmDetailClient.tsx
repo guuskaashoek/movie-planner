@@ -1,13 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PollVoter, type Poll } from "@/app/components/PollVoter";
 import { CommentsSection, type FilmComment } from "@/app/components/CommentsSection";
-import { useLiveUpdates } from "@/app/components/useLiveUpdates";
+import { useLiveRefresh } from "@/app/components/useLiveUpdates";
+import { Notice } from "@/app/components/Notice";
+import { SIGNED_OUT, messageOf, send, sendJson } from "@/app/components/request";
 import { CinemaTicket } from "@/app/tickets/CinemaTicket";
 import { PostCreditBadge } from "@/app/components/PostCreditBadge";
+import { dayDate } from "@/lib/dates";
 
 type Attendee = {
   id: number;
@@ -57,7 +60,7 @@ export type FilmDetailInitial = {
 };
 
 function formatLongDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  return dayDate(dateStr).toLocaleDateString("en-US", {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -91,7 +94,8 @@ export function FilmDetailClient({ initial }: { initial: FilmDetailInitial }) {
   const [averageRating, setAverageRating] = useState(initial.averageRating);
   const [ratingCount, setRatingCount] = useState(initial.ratingCount);
   const [copied, setCopied] = useState(false);
-  const liveRefreshTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const signedOut = useLiveRefresh();
 
   useEffect(() => {
     // Keep attendance and ratings in step with a server refresh.
@@ -105,64 +109,59 @@ export function FilmDetailClient({ initial }: { initial: FilmDetailInitial }) {
     setRatingCount(initial.ratingCount);
   }, [initial]);
 
-  const refreshLive = useCallback(() => {
-    if (liveRefreshTimeout.current) return;
-    liveRefreshTimeout.current = setTimeout(() => {
-      router.refresh();
-      liveRefreshTimeout.current = null;
-    }, 350);
-  }, [router]);
-  useLiveUpdates(refreshLive);
-
   const formats = film.formats ? film.formats.split(",") : [];
 
-  async function toggleGoing() {
-    const method = isGoing ? "DELETE" : "POST";
-    const res = await fetch(`/api/films/${film.id}/attend?type=going`, { method });
-    if (res.ok) {
+  async function save(action: () => Promise<void>) {
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
+  const toggleGoing = () =>
+    save(async () => {
+      const res = await send(`/api/films/${film.id}/attend?type=going`, { method: isGoing ? "DELETE" : "POST" });
       const data = await res.json();
       setGoingUsers(data.attendees ?? goingUsers);
       setIsGoing(!isGoing);
       // Refresh protected ticket metadata immediately after attendance changes.
       router.refresh();
-    }
-  }
+    });
 
-  async function toggleInterested() {
-    const method = isInterested ? "DELETE" : "POST";
-    const res = await fetch(`/api/films/${film.id}/attend?type=interested`, { method });
-    if (res.ok) {
+  const toggleInterested = () =>
+    save(async () => {
+      const res = await send(`/api/films/${film.id}/attend?type=interested`, { method: isInterested ? "DELETE" : "POST" });
       const data = await res.json();
       setInterestedUsers(data.attendees ?? interestedUsers);
       setIsInterested(!isInterested);
-    }
-  }
-
-  async function rate(star: number) {
-    const res = await fetch(`/api/films/${film.id}/rating`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rating: star }),
     });
-    if (res.ok) {
+
+  const rate = (star: number) =>
+    save(async () => {
+      const res = await sendJson(`/api/films/${film.id}/rating`, "PUT", { rating: star });
       const json = await res.json();
       setMyRating(json.myRating);
       setAverageRating(json.averageRating);
       setRatingCount(json.ratingCount);
-    }
-  }
+    });
 
   function copyInvite() {
     if (!film.inviteToken) return;
     const url = `${initial.baseUrl}/invite/${film.inviteToken}`;
-    navigator.clipboard.writeText(url).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    navigator.clipboard.writeText(url).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => setError(`Could not copy the link. It is: ${url}`)
+    );
   }
 
   return (
     <div className="pb-8">
+      <Notice onClose={error ? () => setError(null) : undefined}>{error ?? (signedOut ? SIGNED_OUT : null)}</Notice>
       <Link
         href="/board"
         className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-zinc-400 transition-colors hover:text-zinc-200"

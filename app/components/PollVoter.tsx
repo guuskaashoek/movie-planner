@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { messageOf, send } from "@/app/components/request";
 import { PersonAvatars } from "@/app/components/PersonAvatars";
+import { dayDate } from "@/lib/dates";
 
 type Voter = {
   id: number;
@@ -29,7 +31,7 @@ export type Poll = {
 };
 
 function formatDay(dateStr: string) {
-  const d = new Date(dateStr);
+  const d = dayDate(dateStr);
   return {
     weekday: d.toLocaleDateString("en-US", { weekday: "short" }),
     month: d.toLocaleDateString("en-US", { month: "short" }),
@@ -50,6 +52,7 @@ export function PollVoter({
 }) {
   const [poll, setPoll] = useState<Poll>(initialPoll);
   const [pendingId, setPendingId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     // Keep the poll in step with a server refresh. Same pattern as the board.
@@ -63,17 +66,18 @@ export function PollVoter({
   async function toggle(option: PollOption) {
     if (!canVote || pendingId !== null) return;
     setPendingId(option.id);
+    setError(null);
     const method = option.votedByMe ? "DELETE" : "POST";
     try {
-      const res = await fetch(`/api/films/${filmId}/poll/vote`, {
+      const res = await send(`/api/films/${filmId}/poll/vote`, {
         method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ optionId: option.id }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as { poll: Poll | null };
-        if (data.poll) setPoll(data.poll);
-      }
+      const data = (await res.json()) as { poll: Poll | null };
+      if (data.poll) setPoll(data.poll);
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setPendingId(null);
     }
@@ -174,6 +178,8 @@ export function PollVoter({
           );
         })}
       </div>
+
+      {error && <p role="alert" className="text-center text-xs text-rose-300">{error}</p>}
 
       {!canVote ? (
         <p className="text-center text-xs text-zinc-500">Sign in to cast your vote</p>

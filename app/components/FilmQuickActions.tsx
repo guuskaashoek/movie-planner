@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { messageOf } from "@/app/components/request";
 
 export function HeartIcon({ filled = false }: { filled?: boolean }) {
   return (
@@ -55,8 +56,8 @@ export function FilmQuickActions({
     setError(null);
     try {
       await action();
-    } catch {
-      setError("Couldn’t save. Try again.");
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setPending(false);
     }

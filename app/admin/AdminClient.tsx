@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Notice } from "@/app/components/Notice";
+import { messageOf, send, sendJson } from "@/app/components/request";
 
 type AdminUser = {
   id: number;
@@ -76,34 +78,35 @@ export function AdminClient({ currentUserId, stats, users, films, total }: Props
     setBusy(key);
     setError(null);
     try {
-      const res = await fn();
-      if (!res.ok) throw new Error((await res.text()) || "Request failed");
+      await fn();
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(messageOf(err));
     } finally {
       setBusy(null);
     }
   }
 
   function changeRole(user: AdminUser, role: "user" | "admin") {
-    return run(`role-${user.id}`, () =>
-      fetch(`/api/admin/users/${user.id}/role`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
-      })
-    );
+    const who = user.name ?? user.email;
+    if (
+      !confirm(
+        role === "admin"
+          ? `Make ${who} (${user.email}) an admin? They can then change and delete everyone's films.`
+          : `Take admin rights away from ${who}?`
+      )
+    ) {
+      return;
+    }
+    return run(`role-${user.id}`, () => sendJson(`/api/admin/users/${user.id}/role`, "PUT", { role }));
   }
 
   function transfer(film: AdminFilm, ownerId: string) {
     if (!ownerId || Number(ownerId) === film.createdBy) return;
+    const to = users.find((u) => u.id === Number(ownerId));
+    if (!confirm(`Hand "${film.title}" over to ${to?.name ?? to?.email}?`)) return;
     return run(`transfer-${film.id}`, () =>
-      fetch(`/api/admin/films/${film.id}/transfer`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner: Number(ownerId) }),
-      })
+      sendJson(`/api/admin/films/${film.id}/transfer`, "PUT", { owner: Number(ownerId) })
     );
   }
 
@@ -115,7 +118,7 @@ export function AdminClient({ currentUserId, stats, users, films, total }: Props
     ) {
       return;
     }
-    return run(`delete-${film.id}`, () => fetch(`/api/films/${film.id}`, { method: "DELETE" }));
+    return run(`delete-${film.id}`, () => send(`/api/films/${film.id}`, { method: "DELETE" }));
   }
 
   return (
@@ -135,11 +138,7 @@ export function AdminClient({ currentUserId, stats, users, films, total }: Props
         </Link>
       </header>
 
-      {error && (
-        <p className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-300">
-          {error}
-        </p>
-      )}
+      <Notice onClose={() => setError(null)}>{error}</Notice>
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Tile label="Films" value={stats.totals.films} />
@@ -274,7 +273,7 @@ export function AdminClient({ currentUserId, stats, users, films, total }: Props
 
               <div className="flex shrink-0 items-center gap-2">
                 <select
-                  defaultValue={String(film.createdBy)}
+                  value={String(film.createdBy)}
                   disabled={busy === `transfer-${film.id}`}
                   onChange={(e) => transfer(film, e.target.value)}
                   className="rounded-md border border-zinc-800 bg-black px-2 py-1 text-[11px] text-zinc-300 focus:border-zinc-600 focus:outline-none"

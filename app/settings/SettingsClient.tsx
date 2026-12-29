@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarSubscription } from "@/app/board/CalendarSubscription";
+import { messageOf, send, sendJson } from "@/app/components/request";
 
 type ApiKey = {
   id: number;
@@ -28,6 +29,8 @@ function formatDate(ms: number | null) {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    // The server runs on UTC; without this it and the browser write different times.
+    timeZone: "Europe/Amsterdam",
   });
 }
 
@@ -67,19 +70,14 @@ export function SettingsClient({ account, mcpUrl, calendar, initialKeys, tools }
     setCreating(true);
     setError(null);
     try {
-      const res = await fetch("/api/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      const res = await sendJson("/api/keys", "POST", { name });
       const data = (await res.json()) as { key: ApiKey; token: string };
       setKeys((prev) => [data.key, ...prev]);
       setFreshToken(data.token);
       setName("Grok bot");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the key");
+      setError(messageOf(err));
     } finally {
       setCreating(false);
     }
@@ -87,12 +85,13 @@ export function SettingsClient({ account, mcpUrl, calendar, initialKeys, tools }
 
   async function revokeKey(id: number) {
     if (!confirm("Revoke this key? Any bot using it loses access immediately.")) return;
-    const res = await fetch(`/api/keys/${id}`, { method: "DELETE" });
-    if (res.ok) {
+    setError(null);
+    try {
+      await send(`/api/keys/${id}`, { method: "DELETE" });
       setKeys((prev) => prev.filter((k) => k.id !== id));
       router.refresh();
-    } else {
-      setError(await res.text());
+    } catch (err) {
+      setError(`The key still works. ${messageOf(err)}`);
     }
   }
 
@@ -261,7 +260,7 @@ export function SettingsClient({ account, mcpUrl, calendar, initialKeys, tools }
         </form>
 
         {error && (
-          <p className="mt-3 rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+          <p role="alert" className="mt-3 rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-300">
             {error}
           </p>
         )}

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionActor } from "@/lib/authz";
 import { isOwnStorageUrl } from "@/lib/images";
-import { ServiceError, deleteFilm, getFilm, updateFilm } from "@/lib/films";
+import { ServiceError, deleteFilm, getFilm, updateFilm, type UpdateFilmInput } from "@/lib/films";
 import { readJsonObject } from "@/lib/body-limit";
 
 type RouteParams = {
@@ -96,7 +96,17 @@ async function applyUpdate(req: NextRequest, params: RouteParams["params"]) {
       patch.posterUrl = posterUrl;
     }
 
-    const film = await updateFilm(actor, id, patch);
+    // The editor saves the film and its poll in one go, so one cannot succeed without the other.
+    let poll: UpdateFilmInput["poll"];
+    if (json.poll != null) {
+      const { options, knownIds, allowMultiVote } = json.poll;
+      if (!Array.isArray(options) || !Array.isArray(knownIds)) {
+        throw new ServiceError("poll needs options and knownIds", 400);
+      }
+      poll = { options, knownIds, allowMultiVote: allowMultiVote === true };
+    }
+
+    const film = await updateFilm(actor, id, { ...patch, poll });
     return NextResponse.json({ film });
   } catch (err) {
     return fail(err);

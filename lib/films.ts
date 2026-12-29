@@ -11,7 +11,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import { and, eq, gte, inArray, isNull, like, or, sql, desc } from "drizzle-orm";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { BUCKET_NAME, s3, signPosterUrl } from "@/lib/s3";
 import { importPosterFromUrl, isOwnStorageUrl, PosterImportError } from "@/lib/images";
@@ -47,6 +47,7 @@ export class ServiceError extends Error {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function assertDate(value: string | null | undefined, field: string) {
@@ -458,6 +459,8 @@ export type CreateFilmInput = {
   postCreditNote?: string | null;
   allowMultiVote?: boolean;
   pollOptions?: PollOptionInput[];
+  /** Chosen by the sender; sending the same one again gives the film that was already made. */
+  requestId?: unknown;
   /** Admin only: create the film on behalf of another user (id or email). */
   ownerRef?: string | number | null;
 };
@@ -520,6 +523,11 @@ export async function createFilm(actor: Actor, input: CreateFilmInput) {
     throw new ServiceError("isMajorRelease must be a boolean", 400);
   }
   const credits = readPostCredit(DEFAULT_POST_CREDIT, input);
+  const poll = input.pollOptions ?? [];
+  assertPollOptions(poll);
+  if (input.requestId !== undefined && !UUID_RE.test(String(input.requestId))) {
+    throw new ServiceError("requestId must be a UUID", 400);
+  }
 
   let createdBy = actor.userId;
   if (input.ownerRef != null && input.ownerRef !== "") {
@@ -540,42 +548,52 @@ export async function createFilm(actor: Actor, input: CreateFilmInput) {
     if (createdBy !== now.userId) requireAdmin(now);
   }
 
-  const [inserted] = await db
-    .insert(films)
-    .values({
-      title,
-      description: normalise(input.description),
-      date: normalise(input.date),
-      releaseDate: normalise(input.releaseDate),
-      startTime: normalise(input.startTime),
-      endTime: normalise(input.endTime),
-      formats: normalise(input.formats),
-      ticketsOnSaleDate: normalise(input.ticketsOnSaleDate),
-      ticketsOnSaleTime: normalise(input.ticketsOnSaleTime),
-      ticketsUrl: normalise(input.ticketsUrl),
-      posterUrl,
-      backdropUrl,
-      isMajorRelease: input.isMajorRelease ?? false,
-      postCreditStatus: credits.postCreditStatus,
-      midCreditCount: credits.midCreditCount,
-      endCreditCount: credits.endCreditCount,
-      postCreditNote: credits.postCreditNote,
-      allowMultiVote: input.allowMultiVote ?? false,
-      createdBy,
-      inviteToken: randomBytes(16).toString("hex"),
-    })
-    .returning();
+  // The invite token is unique, so one made from the request id lets the same request count only once.
+  const inviteToken = input.requestId
+    ? createHash("sha256").update(`${actor.userId}:${input.requestId}`).digest("hex").slice(0, 32)
+    : randomBytes(16).toString("hex");
 
-  if (normalise(input.date) && normalise(input.startTime)) {
-    await db.insert(attendees).values({ filmId: inserted.id, userId: createdBy, type: "going" });
-  }
+  // All or nothing: a film without its poll looks like a failed save, and a retry then made a second film.
+  const filmId = db.transaction((tx) => {
+    const [inserted] = tx
+      .insert(films)
+      .values({
+        title,
+        description: normalise(input.description),
+        date: normalise(input.date),
+        releaseDate: normalise(input.releaseDate),
+        startTime: normalise(input.startTime),
+        endTime: normalise(input.endTime),
+        formats: normalise(input.formats),
+        ticketsOnSaleDate: normalise(input.ticketsOnSaleDate),
+        ticketsOnSaleTime: normalise(input.ticketsOnSaleTime),
+        ticketsUrl: normalise(input.ticketsUrl),
+        posterUrl,
+        backdropUrl,
+        isMajorRelease: input.isMajorRelease ?? false,
+        postCreditStatus: credits.postCreditStatus,
+        midCreditCount: credits.midCreditCount,
+        endCreditCount: credits.endCreditCount,
+        postCreditNote: credits.postCreditNote,
+        allowMultiVote: input.allowMultiVote ?? false,
+        createdBy,
+        inviteToken,
+      })
+      .onConflictDoNothing({ target: films.inviteToken })
+      .returning({ id: films.id })
+      .all();
+    if (!inserted) {
+      return tx.select({ id: films.id }).from(films).where(eq(films.inviteToken, inviteToken)).get()!.id;
+    }
+    if (normalise(input.date) && normalise(input.startTime)) {
+      tx.insert(attendees).values({ filmId: inserted.id, userId: createdBy, type: "going" }).run();
+    }
+    if (poll.length > 0) writePollOptions(tx, inserted.id, poll, input.allowMultiVote ?? false);
+    return inserted.id;
+  });
 
-  if (input.pollOptions && input.pollOptions.length > 0) {
-    await writePollOptions(inserted.id, input.pollOptions, input.allowMultiVote ?? false);
-  }
-
-  publishLiveEvent({ topic: "film", filmId: inserted.id });
-  return getFilm(actor, inserted.id);
+  publishLiveEvent({ topic: "film", filmId });
+  return getFilm(actor, filmId);
 }
 
 export type UpdateFilmInput = Partial<
@@ -600,7 +618,10 @@ export type UpdateFilmInput = Partial<
     | "postCreditNote"
     | "allowMultiVote"
   >
->;
+> & {
+  /** Replaces the poll in the same save. `knownIds`: see writePollOptions. */
+  poll?: { allowMultiVote: boolean; options: PollOptionInput[]; knownIds: number[] };
+};
 
 export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilmInput) {
   await loadManageableFilm(actor, filmId);
@@ -613,6 +634,7 @@ export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilm
   assertTime(patch.ticketsOnSaleTime, "ticketsOnSaleTime");
   assertTicketsUrl(patch.ticketsUrl);
   assertLengths(patch);
+  if (patch.poll) assertPollOptions(patch.poll.options);
 
   const update: Record<string, unknown> = {};
   if (patch.isMajorRelease !== undefined) {
@@ -660,11 +682,15 @@ export async function updateFilm(actor: Actor, filmId: number, patch: UpdateFilm
     update.postCreditNote = credits.postCreditNote;
   }
 
-  if (Object.keys(update).length === 0) {
+  const { poll } = patch;
+  if (Object.keys(update).length === 0 && !poll) {
     throw new ServiceError("No fields to update were provided", 400);
   }
 
-  await db.update(films).set(update).where(eq(films.id, filmId));
+  db.transaction((tx) => {
+    if (poll) writePollOptions(tx, filmId, poll.options, poll.allowMultiVote, poll.knownIds);
+    if (Object.keys(update).length > 0) tx.update(films).set(update).where(eq(films.id, filmId)).run();
+  });
 
   publishLiveEvent({ topic: "film", filmId });
   return getFilm(actor, filmId);
@@ -883,11 +909,9 @@ export async function transferFilm(actor: Actor, filmId: number, ownerRef: strin
 // Polls
 // ---------------------------------------------------------------------------
 
-async function writePollOptions(
-  filmId: number,
-  options: PollOptionInput[],
-  allowMultiVote: boolean
-) {
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function assertPollOptions(options: PollOptionInput[]) {
   if (options.length > 20) {
     throw new ServiceError("A poll can hold at most 20 options", 400);
   }
@@ -898,49 +922,64 @@ async function writePollOptions(
     assertTime(opt.startTime, "poll option startTime");
     assertTime(opt.endTime, "poll option endTime");
   }
+}
 
-  const existing = await db.select().from(pollOptions).where(eq(pollOptions.filmId, filmId));
+/**
+ * Replace the poll of a film. better-sqlite3 transactions are synchronous, so this runs in one go and
+ * two saves can never mix. Call assertPollOptions() first.
+ *
+ * `knownIds` are the options the sender had on screen. An option that is not among them was added by
+ * someone else in the meantime: leaving it out is then no wish to delete it, so the save is refused.
+ */
+function writePollOptions(
+  tx: Tx,
+  filmId: number,
+  options: PollOptionInput[],
+  allowMultiVote: boolean,
+  knownIds?: number[]
+) {
+  const existing = tx.select().from(pollOptions).where(eq(pollOptions.filmId, filmId)).all();
   const existingById = new Map(existing.map((o) => [o.id, o]));
+  let wanted = options;
 
-  const keepIds = options
-    .map((o) => o.id)
-    .filter((id): id is number => id != null && existingById.has(id));
-
-  const toDelete = existing.filter((o) => !keepIds.includes(o.id));
-  if (toDelete.length > 0) {
-    await db.delete(pollOptions).where(
-      inArray(
-        pollOptions.id,
-        toDelete.map((o) => o.id)
-      )
-    );
-  }
-
-  for (let i = 0; i < options.length; i++) {
-    const opt = options[i];
-    const startTime = normalise(opt.startTime);
-    const endTime = normalise(opt.endTime);
-
-    if (opt.id != null && existingById.has(opt.id)) {
-      const prev = existingById.get(opt.id)!;
-      const slotChanged =
-        prev.date !== opt.date || prev.startTime !== startTime || prev.endTime !== endTime;
-      // Moving a slot invalidates the votes cast for the old one.
-      if (slotChanged) {
-        await db.delete(pollVotes).where(eq(pollVotes.optionId, opt.id));
-      }
-      await db
-        .update(pollOptions)
-        .set({ date: opt.date, startTime, endTime, sortOrder: i })
-        .where(eq(pollOptions.id, opt.id));
-    } else {
-      await db
-        .insert(pollOptions)
-        .values({ filmId, date: opt.date, startTime, endTime, sortOrder: i });
+  if (knownIds) {
+    const known = new Set(knownIds);
+    const unknown = existing.filter((o) => !known.has(o.id));
+    wanted = options.map((opt) => {
+      if (opt.id != null) return opt;
+      // The same slot is already there: the answer to an earlier save got lost and this is the retry.
+      const at = unknown.findIndex(
+        (o) => o.date === opt.date && o.startTime === normalise(opt.startTime) && o.endTime === normalise(opt.endTime)
+      );
+      return at < 0 ? opt : { ...opt, id: unknown.splice(at, 1)[0].id };
+    });
+    if (unknown.length > 0) {
+      throw new ServiceError(
+        "Not saved: someone else added a time to this poll. Reload the page to see it, then change the poll again.",
+        409
+      );
     }
   }
 
-  await db.update(films).set({ allowMultiVote }).where(eq(films.id, filmId));
+  const keepIds = new Set(wanted.map((o) => o.id));
+  const toDelete = existing.filter((o) => !keepIds.has(o.id)).map((o) => o.id);
+  if (toDelete.length > 0) tx.delete(pollOptions).where(inArray(pollOptions.id, toDelete)).run();
+
+  wanted.forEach((opt, sortOrder) => {
+    const slot = { date: opt.date, startTime: normalise(opt.startTime), endTime: normalise(opt.endTime) };
+    const prev = opt.id == null ? undefined : existingById.get(opt.id);
+    if (!prev) {
+      tx.insert(pollOptions).values({ filmId, ...slot, sortOrder }).run();
+      return;
+    }
+    // Moving a slot invalidates the votes cast for the old one.
+    if (prev.date !== slot.date || prev.startTime !== slot.startTime || prev.endTime !== slot.endTime) {
+      tx.delete(pollVotes).where(eq(pollVotes.optionId, prev.id)).run();
+    }
+    tx.update(pollOptions).set({ ...slot, sortOrder }).where(eq(pollOptions.id, prev.id)).run();
+  });
+
+  tx.update(films).set({ allowMultiVote }).where(eq(films.id, filmId)).run();
 }
 
 export async function setPoll(
@@ -948,8 +987,9 @@ export async function setPoll(
   filmId: number,
   input: { allowMultiVote: boolean; options: PollOptionInput[] }
 ) {
+  assertPollOptions(input.options);
   await loadManageableFilm(actor, filmId);
-  await writePollOptions(filmId, input.options, input.allowMultiVote);
+  db.transaction((tx) => writePollOptions(tx, filmId, input.options, input.allowMultiVote));
   publishLiveEvent({ topic: "poll", filmId });
   return getPollData(filmId, input.allowMultiVote, actor.userId);
 }

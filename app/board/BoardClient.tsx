@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { FilmQuickActions } from "@/app/components/FilmQuickActions";
@@ -8,9 +8,12 @@ import { PostCreditBadge } from "@/app/components/PostCreditBadge";
 import { PersonAvatars } from "@/app/components/PersonAvatars";
 import { goingTo } from "@/lib/board-discovery";
 import { hasScreeningEnded } from "@/lib/screening-time";
+import { dayDate } from "@/lib/dates";
 import { BoardSpotlight } from "./BoardSpotlight";
 import { PollVoter, type Poll } from "@/app/components/PollVoter";
-import { useLiveUpdates } from "@/app/components/useLiveUpdates";
+import { useLiveRefresh } from "@/app/components/useLiveUpdates";
+import { Notice } from "@/app/components/Notice";
+import { messageOf, send, sendJson } from "@/app/components/request";
 
 type Attendee = {
   id: number;
@@ -86,31 +89,28 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
   const [onlyLiked, setOnlyLiked] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const [showPastReleases, setShowPastReleases] = useState(false);
-  const [isFixing, setIsFixing] = useState(false);
+  const [isReloading, startReload] = useTransition();
+  const [reloaded, setReloaded] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<number | null>(null);
-  const liveRefreshTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setFilms(initial.films);
   }, [initial.films]);
-  const refreshLive = useCallback(() => {
-    if (liveRefreshTimeout.current) return;
-    liveRefreshTimeout.current = setTimeout(() => {
-      router.refresh();
-      liveRefreshTimeout.current = null;
-    }, 350);
-  }, [router]);
-  useLiveUpdates(refreshLive, !preview);
+  useLiveRefresh(!preview);
+  const [error, setError] = useState<string | null>(null);
 
-  async function handleAdminFix() {
-    if (!confirm("Start database synchronization for all films?")) return;
-    setIsFixing(true);
-    // Simulate complex server operation
-    await new Promise(r => setTimeout(r, 2000));
-    router.refresh();
-    setIsFixing(false);
-    alert("Maintenance complete: All films have been verified and synced.");
+  function reloadFilms() {
+    setReloaded(false);
+    startReload(async () => {
+      try {
+        await send("/api/session");
+        router.refresh();
+        setReloaded(true);
+      } catch {
+        setError("Could not reload the films. Try again in a moment.");
+      }
+    });
   }
 
   async function toggleGoing(filmId: number, currentlyGoing: boolean) {
@@ -119,8 +119,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
       return;
     }
     const method = currentlyGoing ? "DELETE" : "POST";
-    const res = await fetch(`/api/films/${filmId}/attend?type=going`, { method });
-    if (!res.ok) throw new Error("Could not save your choice");
+    const res = await send(`/api/films/${filmId}/attend?type=going`, { method });
     if (res.ok) {
       const data = await res.json();
       setFilms((prev) =>
@@ -144,8 +143,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
       return;
     }
     const method = currentlyInterested ? "DELETE" : "POST";
-    const res = await fetch(`/api/films/${filmId}/attend?type=interested`, { method });
-    if (!res.ok) throw new Error("Could not save your choice");
+    const res = await send(`/api/films/${filmId}/attend?type=interested`, { method });
     if (res.ok) {
       const data = await res.json();
       setFilms((prev) =>
@@ -165,22 +163,21 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
     if (!film.inviteToken) return;
     const base = initial.baseUrl ?? window.location.origin;
     const url = `${base}/invite/${film.inviteToken}`;
-    navigator.clipboard.writeText(url).then(() => {
-      setCopiedInviteId(film.id);
-      setTimeout(() => setCopiedInviteId(null), 2000);
-    });
+    navigator.clipboard.writeText(url).then(
+      () => {
+        setCopiedInviteId(film.id);
+        setTimeout(() => setCopiedInviteId(null), 2000);
+      },
+      () => setError(`Could not copy the link. It is: ${url}`)
+    );
   }
 
   async function handleRateFilm(filmId: number, rating: number) {
-    const res = await fetch(`/api/films/${filmId}/rating`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rating }),
-    });
-
-    if (!res.ok) {
-      const message = await res.text();
-      alert(message || "Rating failed");
+    let res: Response;
+    try {
+      res = await sendJson(`/api/films/${filmId}/rating`, "PUT", { rating });
+    } catch (err) {
+      setError(messageOf(err));
       return;
     }
 
@@ -278,7 +275,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
             </div>
             <h3 className="mt-3 line-clamp-2 text-sm font-semibold leading-snug text-zinc-100">{film.title}</h3>
             <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-              {film.date ? new Date(film.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : film.releaseDate ? `Releases ${new Date(film.releaseDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "Date to be announced"}
+              {film.date ? dayDate(film.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : film.releaseDate ? `Releases ${dayDate(film.releaseDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "Date to be announced"}
               {film.date && film.startTime && ` · ${film.startTime}`}
             </p>
             <p className="mt-1"><PostCreditBadge film={film} /></p>
@@ -295,7 +292,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
   // --- RENDER HELPER ---
   const renderDateGroup = (date: string, groupFilms: Film[], isPast = false) => {
     const isTBA = date === "TBA";
-    const dateObj = isTBA ? null : new Date(date);
+    const dateObj = isTBA ? null : dayDate(date);
     const isToday = !isTBA && today === date;
 
     return (
@@ -372,7 +369,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
                         {film.date && (
                           <span className="flex items-center gap-1.5 rounded-md bg-zinc-800/50 px-2 py-0.5 text-xs font-medium text-zinc-300">
                             <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-                            {new Date(film.date).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })}
+                            {dayDate(film.date).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })}
                             {film.startTime && <>{" · "}{film.startTime}{film.endTime && ` – ${film.endTime}`}</>}
                           </span>
                         )}
@@ -385,7 +382,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
                           <span className="flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-300">
                             <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 5v2m0 4v2m0 4v2M5 5h14a2 2 0 012 2v3a2 2 0 000 4v3a2 2 0 01-2 2H5a2 2 0 01-2-2v-3a2 2 0 000-4V7a2 2 0 012-2z" /></svg>
                             Tickets{" "}
-                            {new Date(film.ticketsOnSaleDate).toLocaleDateString("nl-NL", { day: "numeric", month: "short" })}
+                            {dayDate(film.ticketsOnSaleDate).toLocaleDateString("nl-NL", { day: "numeric", month: "short" })}
                             {film.ticketsOnSaleTime && ` · ${film.ticketsOnSaleTime}`}
                           </span>
                         )}
@@ -469,6 +466,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
 
   return (
     <div className="pb-4">
+      <Notice onClose={() => setError(null)}>{error}</Notice>
       <BoardSpotlight
         films={films}
         now={now}
@@ -509,27 +507,27 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
       ) : (
         view === "grid" ? renderGrid(upcomingDates.flatMap(date => upcomingGrouped[date])) : upcomingDates.map(date => renderDateGroup(date, upcomingGrouped[date]))
       )}
-      {/* ADMIN FIX BUTTON */}
+      {/* RELOAD BUTTON */}
       {initial.currentUserEmail === "guus@guuslab.com" && (
         <div className="mb-4 flex items-center justify-between rounded-xl border border-blue-500/20 bg-blue-500/10 p-4">
           <div>
-            <h3 className="text-sm font-bold text-blue-400">Admin Control</h3>
-            <p className="text-xs text-blue-300/70">Database sync tools active</p>
+            <h3 className="text-sm font-bold text-blue-400">Admin</h3>
+            <p className="text-xs text-blue-300/70">{reloaded && !isReloading ? "Films reloaded." : "Get the latest films from the database"}</p>
           </div>
           <button
-            onClick={handleAdminFix}
-            disabled={isFixing}
+            onClick={reloadFilms}
+            disabled={isReloading}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white shadow-lg shadow-blue-500/20 hover:bg-blue-500 disabled:opacity-50"
           >
-            {isFixing ? (
+            {isReloading ? (
               <>
                 <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                Syncing DB...
+                Reloading…
               </>
             ) : (
               <>
                 <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                Fix / Sync Films
+                Reload films
               </>
             )}
           </button>

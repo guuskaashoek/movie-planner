@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { messageOf, send, sendJson } from "@/app/components/request";
+import { useUnsaved } from "@/app/components/useUnsaved";
 
 export type FilmComment = {
   id: number;
@@ -56,6 +58,8 @@ export function CommentsSection({
   const [body, setBody] = useState("");
   const [posting, setPosting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useUnsaved(body.trim() !== "");
 
   useEffect(() => {
     // Keep the list in step with a server refresh. Same pattern as the board.
@@ -68,30 +72,30 @@ export function CommentsSection({
     const trimmed = body.trim();
     if (!trimmed || posting) return;
     setPosting(true);
+    setError(null);
     try {
-      const res = await fetch(`/api/films/${filmId}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: trimmed }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { comments: FilmComment[] };
-        setComments(data.comments);
-        setBody("");
-      }
+      const res = await sendJson(`/api/films/${filmId}/comments`, "POST", { body: trimmed });
+      const data = (await res.json()) as { comments: FilmComment[] };
+      setComments(data.comments);
+      // Keep whatever was typed while the comment was on its way.
+      setBody((now) => (now.trim() === trimmed ? "" : now));
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setPosting(false);
     }
   }
 
   async function remove(id: number) {
+    if (!confirm("Delete this comment?")) return;
     setDeletingId(id);
+    setError(null);
     try {
-      const res = await fetch(`/api/films/${filmId}/comments/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        const data = (await res.json()) as { comments: FilmComment[] };
-        setComments(data.comments);
-      }
+      const res = await send(`/api/films/${filmId}/comments/${id}`, { method: "DELETE" });
+      const data = (await res.json()) as { comments: FilmComment[] };
+      setComments(data.comments);
+    } catch (err) {
+      setError(messageOf(err));
     } finally {
       setDeletingId(null);
     }
@@ -134,6 +138,8 @@ export function CommentsSection({
         </p>
       )}
 
+      {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+
       <div className="space-y-3">
         {comments.length === 0 ? (
           <p className="py-6 text-center text-sm italic text-zinc-600">No comments yet — be the first to say something.</p>
@@ -148,7 +154,7 @@ export function CommentsSection({
                     <span className="truncate text-sm font-semibold text-zinc-200">
                       {c.author.name || c.author.email}
                     </span>
-                    <span className="flex-none text-xs text-zinc-500">{timeAgo(c.createdAt)}</span>
+                    <span suppressHydrationWarning className="flex-none text-xs text-zinc-500">{timeAgo(c.createdAt)}</span>
                     {canDelete && (
                       <button
                         onClick={() => remove(c.id)}

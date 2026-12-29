@@ -1,9 +1,19 @@
 import { redirect } from "next/navigation";
-import { getSessionActor } from "@/lib/authz";
+import { getSessionActor, type Actor } from "@/lib/authz";
 import { getStats, listFilms, listUsers } from "@/lib/films";
 import { AdminClient } from "./AdminClient";
 
 export const metadata = { title: "Admin · Film Calendar" };
+
+/** listFilms gives at most 100 at a time, oldest first: one page would leave out the newest films. */
+async function allFilms(actor: Actor) {
+  const films = [];
+  for (let offset = 0; ; offset += 100) {
+    const page = await listFilms(actor, { scope: "all", limit: 100, offset });
+    films.push(...page.films);
+    if (!page.hasMore) return films;
+  }
+}
 
 export default async function AdminPage() {
   const actor = await getSessionActor();
@@ -13,7 +23,7 @@ export default async function AdminPage() {
   const [stats, users, films] = await Promise.all([
     getStats(actor),
     listUsers(actor),
-    listFilms(actor, { scope: "all", limit: 100 }),
+    allFilms(actor),
   ]);
 
   return (
@@ -22,7 +32,7 @@ export default async function AdminPage() {
       currentUserId={actor.userId}
       stats={stats}
       users={users}
-      films={films.films.map((f) => ({
+      films={films.map((f) => ({
         id: f.id,
         title: f.title,
         date: f.date,
@@ -38,7 +48,7 @@ export default async function AdminPage() {
         averageRating: f.averageRating,
         hasPoll: Boolean(f.poll),
       }))}
-      total={films.total}
+      total={films.length}
     />
     </div>
   );

@@ -2,19 +2,25 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { messageOf, send } from "@/app/components/request";
 
 export function InviteJoinButton({ filmId }: { filmId: number }) {
   const router = useRouter();
   const [joining, setJoining] = useState(false);
   const [joined, setJoined] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleJoin() {
     setJoining(true);
-    const res = await fetch(`/api/films/${filmId}/attend`, { method: "POST" });
-    if (res.ok) {
+    setError(null);
+    try {
+      await send(`/api/films/${filmId}/attend`, { method: "POST" });
       setJoined(true);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setJoining(false);
     }
-    setJoining(false);
   }
 
   if (joined) {
@@ -42,12 +48,15 @@ export function InviteJoinButton({ filmId }: { filmId: number }) {
   }
 
   return (
-    <button
-      onClick={handleJoin}
-      disabled={joining}
-      className="w-full rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-zinc-950 shadow-lg transition-all hover:bg-zinc-100 disabled:opacity-50"
-    >
-      {joining ? "Joining..." : "Join Screening"}
-    </button>
+    <div className="space-y-2">
+      <button
+        onClick={handleJoin}
+        disabled={joining}
+        className="w-full rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-zinc-950 shadow-lg transition-all hover:bg-zinc-100 disabled:opacity-50"
+      >
+        {joining ? "Joining..." : "Join Screening"}
+      </button>
+      {error && <p role="alert" className="text-center text-sm text-rose-300">{error}</p>}
+    </div>
   );
 }

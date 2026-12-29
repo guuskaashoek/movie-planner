@@ -62,7 +62,9 @@ export async function POST(req: NextRequest) {
       midCreditCount: json.midCreditCount,
       endCreditCount: json.endCreditCount,
       postCreditNote: json.postCreditNote,
-      allowMultiVote: json.allowMultiVote ?? false,
+      allowMultiVote: json.allowMultiVote === true,
+      pollOptions: Array.isArray(json.pollOptions) ? json.pollOptions : undefined,
+      requestId: json.requestId,
     });
 
     return NextResponse.json({ film }, { status: 201 });

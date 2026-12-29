@@ -143,6 +143,8 @@ Admin endpoints live under `app/api/admin/`, but the admin check itself still ha
 
 After a mutation, call `publishLiveEvent({ topic, filmId })` from `lib/live.ts` (the existing `lib/films.ts` functions already do). `GET /api/live` streams the events as Server-Sent Events; `app/components/useLiveUpdates.ts` reconnects when the stream stalls and refreshes the page data. The emitter is in-process, so this assumes a single server instance. The SSE stream must remove its listener when the client disconnects (see `app/api/live/route.ts`).
 
+Pages refresh themselves through `useLiveRefresh()`, never with a bare `router.refresh()` on a timer or event: without a connection or during a deploy Next.js turns a failed refresh into a full page load, and the browser's error page wipes whatever was typed. The hook asks `GET /api/session` first.
+
 ### Images, posters and tickets (security-sensitive)
 
 - Importing a poster or backdrop from a URL goes through `importPosterFromUrl` in `lib/images.ts`: http(s) only, private/loopback/link-local addresses refused, every redirect hop re-checked, 10 MB cap, magic-byte check, then re-hosted in our bucket. **Never fetch a user-supplied URL any other way.**
@@ -155,6 +157,10 @@ After a mutation, call `publishLiveEvent({ topic, filmId })` from `lib/live.ts` 
 - Server components fetch data. Use `"use client"` components only for interactivity; they are named `*Client.tsx` (e.g. `BoardClient.tsx`).
 - Styling: Tailwind utilities, **dark theme only, no gradients**.
 - Mobile-first: the group mostly uses the app on phones and as an installed PWA (`app/manifest.ts`, `IosInstallHint`). Check layouts at phone width.
+- Save through `send()` / `sendJson()` from `app/components/request.ts` and show the message of the error they throw. Never ignore a failed save.
+- Text someone types is guarded by `useUnsaved(dirty)`: it asks before a link or reload throws it away.
+- Show a stored day with `dayDate()` from `lib/dates.ts`, not `new Date("YYYY-MM-DD")` (that is a day early west of London).
+- A film and its poll are saved in one request (`poll` / `pollOptions`), so neither can fail alone. `requestId` makes a repeated create count once.
 - UI copy is in English (ticket label parsing also accepts Dutch input).
 - If a page has a `/preview` counterpart, update `app/preview/fixtures.ts` when you change what it shows, so design work keeps working without credentials.
 
