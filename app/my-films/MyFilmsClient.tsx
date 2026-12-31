@@ -9,6 +9,7 @@ import { messageOf, send, sendJson } from "@/app/components/request";
 import { useUnsaved } from "@/app/components/useUnsaved";
 import { Notice } from "@/app/components/Notice";
 import { dayDate } from "@/lib/dates";
+import { amsterdamClock } from "@/lib/screening-time";
 import { POST_CREDIT_NOTE_MAX, type PostCreditStatus } from "@/lib/post-credits";
 
 const FORMAT_OPTIONS = ["IMAX", "4DX", "ScreenX", "3D", "2D", "Dolby Cinema", "Laser Ultra"];
@@ -491,7 +492,7 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
 
   const mayDrop = () => !isDirty || confirm("Drop what you typed? It is not saved yet.");
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = amsterdamClock(new Date()).date;
 
   // Films I may manage: my own, or every film when I am an admin.
   const allMyFilms = films.filter(

@@ -2,6 +2,10 @@
 
 export const SIGNED_OUT = "You are signed out. Copy what you typed, then sign in again.";
 
+// Longer than the slowest honest answer. A line that went silent gives no error by itself, for minutes.
+const ANSWER_LIMIT_MS = 30_000;
+const UPLOAD_LIMIT_MS = 180_000;
+
 /**
  * fetch() for something the visitor wants saved. Throws an Error whose message can be shown as it is:
  * no connection, signed out and a server that is restarting each need something else from the visitor.
@@ -9,8 +13,14 @@ export const SIGNED_OUT = "You are signed out. Copy what you typed, then sign in
 export async function send(url: string, init: RequestInit = {}): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, init);
-  } catch {
+    const limit = init.body instanceof FormData ? UPLOAD_LIMIT_MS : ANSWER_LIMIT_MS;
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(limit) });
+    // The answer itself can stop halfway too: have all of it before calling it saved.
+    await res.clone().arrayBuffer();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new Error("No answer came back, so this may not be saved. Check your connection and try again.");
+    }
     throw new Error("Not saved: there is no connection. Try again in a moment.");
   }
   if (res.ok) return res;

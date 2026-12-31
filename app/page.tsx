@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import { signIn } from "@/lib/auth";
 import { getSessionActor } from "@/lib/authz";
 
 export default async function Home() {
@@ -20,12 +19,7 @@ export default async function Home() {
           </p>
           <p className="pt-2 text-xs text-zinc-500">Sign-in is currently limited to existing members.</p>
         </div>
-        <form
-          action={async () => {
-            "use server";
-            await signIn("google", { redirectTo: "/board" });
-          }}
-        >
+        <form method="post" action="/api/sign-in">
           <button
             type="submit"
             className="inline-flex w-full items-center justify-center rounded-md bg-zinc-100 px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-white/90"

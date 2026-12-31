@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { auth, signOut } from "@/lib/auth";
+import { auth } from "@/lib/auth";
 import { getSessionActor } from "@/lib/authz";
 import { MyFilmsClient } from "./MyFilmsClient";
 import { db } from "@/lib/db/client";
@@ -25,12 +25,7 @@ export default async function MyFilmsPage() {
     return (
       <div className="flex h-[50vh] flex-col items-center justify-center gap-4">
         <p className="text-zinc-400">Session error: User ID missing. Please sign out.</p>
-        <form
-          action={async () => {
-            "use server";
-            await signOut();
-          }}
-        >
+        <form method="post" action="/api/sign-out">
           <button
             type="submit"
             className="rounded-md bg-white px-4 py-2 text-sm font-medium text-black"
@@ -145,12 +140,7 @@ export default async function MyFilmsPage() {
               Admin
             </Link>
           )}
-          <form
-            action={async () => {
-              "use server";
-              await signOut();
-            }}
-          >
+          <form method="post" action="/api/sign-out">
             <button
               type="submit"
               className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:border-zinc-600 hover:bg-zinc-900"

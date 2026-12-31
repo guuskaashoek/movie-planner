@@ -6,7 +6,7 @@ import { films } from "@/lib/db/schema";
 import { gte, or, isNull, sql } from "drizzle-orm";
 import { attendeesByFilm, ratingsByFilm } from "@/lib/film-batch";
 import { signPosterUrl } from "@/lib/s3";
-import { hasScreeningEnded } from "@/lib/screening-time";
+import { amsterdamClock, hasScreeningEnded } from "@/lib/screening-time";
 
 const PAGE_SIZE = 20;
 
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const safePage = Number.isSafeInteger(page) && page >= 0 && page <= 10_000 ? page : 0;
 
   // Filter: Upcoming films (date >= today) or TBA (date is null)
-  const today = new Date().toISOString().split("T")[0];
+  const today = amsterdamClock(new Date()).date;
   const whereClause = or(isNull(films.date), gte(films.date, today));
 
   // Get all films

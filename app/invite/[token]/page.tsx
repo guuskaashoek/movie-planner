@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import { signIn } from "@/lib/auth";
 import { db } from "@/lib/db/client";
 import { films, attendees, users } from "@/lib/db/schema";
 import { eq, sql } from "drizzle-orm";
@@ -283,14 +282,7 @@ export default async function InvitePage({
                   <p className="text-center text-sm text-zinc-400">
                     Sign in to vote on a screening time
                   </p>
-                  <form
-                    action={async () => {
-                      "use server";
-                      await signIn("google", {
-                        redirectTo: `/invite/${token}`,
-                      });
-                    }}
-                  >
+                  <form method="post" action={`/api/sign-in?to=/invite/${token}`}>
                     <button
                       type="submit"
                       className="w-full rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-zinc-950 shadow-lg transition-all hover:bg-zinc-100"
@@ -323,14 +315,7 @@ export default async function InvitePage({
                 <p className="text-center text-sm text-zinc-400">
                   Sign in to confirm you&apos;re going
                 </p>
-                <form
-                  action={async () => {
-                    "use server";
-                    await signIn("google", {
-                      redirectTo: `/invite/${token}`,
-                    });
-                  }}
-                >
+                <form method="post" action={`/api/sign-in?to=/invite/${token}`}>
                   <button
                     type="submit"
                     className="w-full rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-zinc-950 shadow-lg transition-all hover:bg-zinc-100"

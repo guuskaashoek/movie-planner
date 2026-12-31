@@ -20,13 +20,13 @@ export function useLiveRefresh(enabled = true): boolean {
     if (pending.current) return;
     pending.current = setTimeout(async () => {
       try {
-        const res = await fetch("/api/session", { cache: "no-store" });
+        const res = await fetch("/api/session", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
         const out = res.status === 401;
         // Signed out with nothing to lose: the refresh leads to the sign-in page.
         if (res.ok || (out && !hasUnsaved())) router.refresh();
         setSignedOut(out);
       } catch {
-        // No connection. The next event, focus or 30-second round tries again.
+        // No connection, or a silent one: without the limit no later round would run. The next event, focus or 30-second round tries again.
       } finally {
         pending.current = null;
       }

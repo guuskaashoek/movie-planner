@@ -7,7 +7,7 @@ import { FilmQuickActions } from "@/app/components/FilmQuickActions";
 import { PostCreditBadge } from "@/app/components/PostCreditBadge";
 import { PersonAvatars } from "@/app/components/PersonAvatars";
 import { goingTo } from "@/lib/board-discovery";
-import { hasScreeningEnded } from "@/lib/screening-time";
+import { amsterdamClock, hasScreeningEnded } from "@/lib/screening-time";
 import { dayDate } from "@/lib/dates";
 import { BoardSpotlight } from "./BoardSpotlight";
 import { PollVoter, type Poll } from "@/app/components/PollVoter";
@@ -202,7 +202,7 @@ export function BoardClient({ initial, preview = false }: { initial: ApiResponse
   }
 
   // --- DERIVED STATE ---
-  const today = new Date().toISOString().split("T")[0];
+  const today = amsterdamClock(now).date;
 
   const visibleFilms = onlyLiked ? films.filter(film => film.isInterested) : films;
   const pastFilms = visibleFilms.filter(f => f.date && f.date < today);

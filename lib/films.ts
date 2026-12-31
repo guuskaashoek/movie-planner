@@ -17,7 +17,7 @@ import { BUCKET_NAME, s3, signPosterUrl } from "@/lib/s3";
 import { importPosterFromUrl, isOwnStorageUrl, PosterImportError } from "@/lib/images";
 import { storageKey } from "@/lib/storage-url";
 import { isCalendarDate } from "@/lib/dates";
-import { hasScreeningEnded } from "@/lib/screening-time";
+import { amsterdamClock, hasScreeningEnded } from "@/lib/screening-time";
 import { getPollData, getPolls } from "@/lib/poll";
 import { attendeesByFilm, ratingsByFilm } from "@/lib/film-batch";
 import { groupBy } from "@/lib/batch";
@@ -91,7 +91,7 @@ function assertLengths(input: Partial<Record<keyof typeof MAX_LENGTH, unknown>>)
 }
 
 function today(): string {
-  return new Date().toISOString().split("T")[0];
+  return amsterdamClock(new Date()).date;
 }
 
 /**
@@ -1142,8 +1142,20 @@ export async function addComment(actor: Actor, filmId: number, body: string) {
     throw new ServiceError(`A film can hold at most ${MAX_COMMENTS_PER_FILM} comments`, 400);
   }
 
-  await db.insert(comments).values({ filmId, userId: actor.userId, body: text });
-  publishLiveEvent({ topic: "comment", filmId });
+  // Someone whose answer got lost presses again: the same words straight after each other are one comment.
+  const added = db.transaction((tx) => {
+    const last = tx
+      .select({ userId: comments.userId, body: comments.body, createdAt: comments.createdAt })
+      .from(comments)
+      .where(eq(comments.filmId, filmId))
+      .orderBy(desc(comments.id))
+      .limit(1)
+      .get();
+    if (last?.userId === actor.userId && last.body === text && Date.now() - last.createdAt.getTime() < 5 * 60_000) return false;
+    tx.insert(comments).values({ filmId, userId: actor.userId, body: text }).run();
+    return true;
+  });
+  if (added) publishLiveEvent({ topic: "comment", filmId });
   return getComments(filmId);
 }
 

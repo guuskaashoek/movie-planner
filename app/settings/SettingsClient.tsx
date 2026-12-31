@@ -36,6 +36,7 @@ function formatDate(ms: number | null) {
 
 function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   return (
     <button
@@ -44,14 +45,15 @@ function CopyButton({ value, label = "Copy" }: { value: string; label?: string }
         try {
           await navigator.clipboard.writeText(value);
           setCopied(true);
+          setFailed(false);
           setTimeout(() => setCopied(false), 1600);
         } catch {
-          setCopied(false);
+          setFailed(true);
         }
       }}
       className="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:bg-zinc-900 hover:text-white"
     >
-      {copied ? "Copied" : label}
+      {copied ? "Copied" : failed ? "Not copied: select it yourself" : label}
     </button>
   );
 }
@@ -78,6 +80,11 @@ export function SettingsClient({ account, mcpUrl, calendar, initialKeys, tools }
       router.refresh();
     } catch (err) {
       setError(messageOf(err));
+      // The key can exist while its answer got lost. Nobody saw it, so show it in the list to be revoked.
+      send("/api/keys")
+        .then((res) => res.json())
+        .then((data: { keys: ApiKey[] }) => setKeys(data.keys))
+        .catch(() => {});
     } finally {
       setCreating(false);
     }

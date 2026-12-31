@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { guardBack } from "@/lib/back-guard";
 
 let unsaved = 0;
 
@@ -9,7 +10,9 @@ export function hasUnsaved() {
   return unsaved > 0;
 }
 
-/** Ask before a link, a reload or a closed tab throws typed text away. */
+const mayLeave = () => confirm("Leave this page? What you typed is not saved yet.");
+
+/** Ask before a link, the Back button, a reload or a closed tab throws typed text away. */
 export function useUnsaved(dirty: boolean) {
   useEffect(() => {
     if (!dirty) return;
@@ -21,14 +24,16 @@ export function useUnsaved(dirty: boolean) {
       if (!(link instanceof HTMLAnchorElement) || link.target === "_blank") return;
       // Other origins and protocols leave the page for real and go through beforeunload.
       if (link.origin !== location.origin || (link.pathname === location.pathname && link.hash)) return;
-      if (confirm("Leave this page? What you typed is not saved yet.")) return;
+      if (mayLeave()) return;
       event.preventDefault();
       event.stopPropagation();
     };
+    const stopGuarding = guardBack(mayLeave);
     window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("click", onClick, true);
     return () => {
       unsaved--;
+      stopGuarding();
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
     };

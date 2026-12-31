@@ -149,6 +149,7 @@ Pages refresh themselves through `useLiveRefresh()`, never with a bare `router.r
 
 - Importing a poster or backdrop from a URL goes through `importPosterFromUrl` in `lib/images.ts`: http(s) only, private/loopback/link-local addresses refused, every redirect hop re-checked, 10 MB cap, magic-byte check, then re-hosted in our bucket. **Never fetch a user-supplied URL any other way.**
 - Uploads are checked with `sniffImageType` / `ALLOWED_UPLOAD_TYPES`. Don't trust the client's content type.
+- `cleanPicture` (`lib/image-size.ts`) refuses pictures with too many pixels (50 megapixels, 2 for a moving one) and takes EXIF and XMP out: invitations are public and phone photos carry the place they were taken.
 - Ticket images are never public. Opening one re-checks access (`mayViewAdmissionTickets`: going, or voted for the winning poll option) and then redirects to a short-lived signed URL. Keep both steps when you touch ticket routes.
 - Show stored images through `signPosterUrl` and plain `<img>`. The app doesn't use `next/image`; `next.config.ts` sets `images.unoptimized`, so `/_next/image` returns 404. Don't add `remotePatterns` back.
 
@@ -157,8 +158,9 @@ Pages refresh themselves through `useLiveRefresh()`, never with a bare `router.r
 - Server components fetch data. Use `"use client"` components only for interactivity; they are named `*Client.tsx` (e.g. `BoardClient.tsx`).
 - Styling: Tailwind utilities, **dark theme only, no gradients**.
 - Mobile-first: the group mostly uses the app on phones and as an installed PWA (`app/manifest.ts`, `IosInstallHint`). Check layouts at phone width.
-- Save through `send()` / `sendJson()` from `app/components/request.ts` and show the message of the error they throw. Never ignore a failed save.
-- Text someone types is guarded by `useUnsaved(dirty)`: it asks before a link or reload throws it away.
+- Save through `send()` / `sendJson()` from `app/components/request.ts` and show the message of the error they throw. Never ignore a failed save. They give up after 30 seconds (uploads: 3 minutes), because a silent connection gives no error by itself.
+- Signing in and out are plain forms that post to `/api/sign-in` and `/api/sign-out`. Don't turn them into server actions: their ids change with every build, so buttons on pages from before a deploy break.
+- Text someone types is guarded by `useUnsaved(dirty)`: it asks before a link, the Back button or a reload throws it away. Back is caught by `lib/back-guard.ts`, which `instrumentation-client.ts` installs before the router starts.
 - Show a stored day with `dayDate()` from `lib/dates.ts`, not `new Date("YYYY-MM-DD")` (that is a day early west of London).
 - A film and its poll are saved in one request (`poll` / `pollOptions`), so neither can fail alone. `requestId` makes a repeated create count once.
 - UI copy is in English (ticket label parsing also accepts Dutch input).

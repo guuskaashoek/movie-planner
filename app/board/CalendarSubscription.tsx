@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { messageOf, send } from "@/app/components/request";
 
 export function CalendarSubscription({ icsUrl: initialUrl }: { icsUrl: string }) {
   const [icsUrl, setIcsUrl] = useState(initialUrl);
@@ -28,13 +29,12 @@ export function CalendarSubscription({ icsUrl: initialUrl }: { icsUrl: string })
     setResetting(true);
     setResetNote("");
     try {
-      const res = await fetch("/api/calendar/rotate", { method: "POST" });
-      if (!res.ok) throw new Error(String(res.status));
+      const res = await send("/api/calendar/rotate", { method: "POST" });
       const data = (await res.json()) as { icsUrl: string };
       setIcsUrl(data.icsUrl);
       setResetNote("New link ready. Connect your calendar again.");
-    } catch {
-      setResetNote("Could not make a new link. Try again.");
+    } catch (err) {
+      setResetNote(`No new link. ${messageOf(err)}`);
     } finally {
       setResetting(false);
     }
