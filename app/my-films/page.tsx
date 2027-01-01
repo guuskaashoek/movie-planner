@@ -114,7 +114,7 @@ export default async function MyFilmsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="mx-auto max-w-2xl px-4 pt-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           {session.user.image && (
             <img

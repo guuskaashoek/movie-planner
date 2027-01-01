@@ -145,6 +145,10 @@ After a mutation, call `publishLiveEvent({ topic, filmId })` from `lib/live.ts` 
 
 Pages refresh themselves through `useLiveRefresh()`, never with a bare `router.refresh()` on a timer or event: without a connection or during a deploy Next.js turns a failed refresh into a full page load, and the browser's error page wipes whatever was typed. The hook asks `GET /api/session` first.
 
+### Calendar feed
+
+`/api/calendar/feed.ics` gives a screening only to who is *going* (or voted for the winning slot). A film someone only liked gives its release day and ticket sale. Every event keeps a fixed id (`film-12@host`), or calendar apps replace all of them on each sync.
+
 ### Images, posters and tickets (security-sensitive)
 
 - Importing a poster or backdrop from a URL goes through `importPosterFromUrl` in `lib/images.ts`: http(s) only, private/loopback/link-local addresses refused, every redirect hop re-checked, 10 MB cap, magic-byte check, then re-hosted in our bucket. **Never fetch a user-supplied URL any other way.**
@@ -161,6 +165,7 @@ Pages refresh themselves through `useLiveRefresh()`, never with a bare `router.r
 - Save through `send()` / `sendJson()` from `app/components/request.ts` and show the message of the error they throw. Never ignore a failed save. They give up after 30 seconds (uploads: 3 minutes), because a silent connection gives no error by itself.
 - Signing in and out are plain forms that post to `/api/sign-in` and `/api/sign-out`. Don't turn them into server actions: their ids change with every build, so buttons on pages from before a deploy break.
 - Text someone types is guarded by `useUnsaved(dirty)`: it asks before a link, the Back button or a reload throws it away. Back is caught by `lib/back-guard.ts`, which `instrumentation-client.ts` installs before the router starts.
+- A held Enter key counts once on buttons, links and fields (`lib/held-enter.ts`, installed by `instrumentation-client.ts`).
 - Show a stored day with `dayDate()` from `lib/dates.ts`, not `new Date("YYYY-MM-DD")` (that is a day early west of London).
 - A film and its poll are saved in one request (`poll` / `pollOptions`), so neither can fail alone. `requestId` makes a repeated create count once.
 - UI copy is in English (ticket label parsing also accepts Dutch input).

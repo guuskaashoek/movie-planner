@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { messageOf, send } from "@/app/components/request";
 import { PersonAvatars } from "@/app/components/PersonAvatars";
 import { dayDate } from "@/lib/dates";
@@ -51,35 +51,48 @@ export function PollVoter({
   compact?: boolean;
 }) {
   const [poll, setPoll] = useState<Poll>(initialPoll);
-  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [pendingIds, setPendingIds] = useState<number[]>([]);
+  // Votes are sent one after the other, so a second tap while the first is on its way is not lost.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const latest = useRef(initialPoll);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     // Keep the poll in step with a server refresh. Same pattern as the board.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPoll(initialPoll);
+    latest.current = initialPoll;
   }, [initialPoll]);
 
   const maxVotes = Math.max(1, ...poll.options.map((o) => o.voteCount));
   const hasAnyVotes = poll.options.some((o) => o.voteCount > 0);
 
-  async function toggle(option: PollOption) {
-    if (!canVote || pendingId !== null) return;
-    setPendingId(option.id);
+  function toggle(option: PollOption) {
+    if (!canVote || pendingIds.includes(option.id)) return;
+    setPendingIds((ids) => [...ids, option.id]);
     setError(null);
-    const method = option.votedByMe ? "DELETE" : "POST";
+    queue.current = queue.current.then(() => sendVote(option.id));
+  }
+
+  async function sendVote(optionId: number) {
+    // Read now, not at the tap: in a pick-one poll the vote before this one can have moved.
+    const voted = latest.current.options.find((o) => o.id === optionId)?.votedByMe;
+    const method = voted ? "DELETE" : "POST";
     try {
       const res = await send(`/api/films/${filmId}/poll/vote`, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ optionId: option.id }),
+        body: JSON.stringify({ optionId }),
       });
       const data = (await res.json()) as { poll: Poll | null };
-      if (data.poll) setPoll(data.poll);
+      if (data.poll) {
+        setPoll(data.poll);
+        latest.current = data.poll;
+      }
     } catch (err) {
       setError(messageOf(err));
     } finally {
-      setPendingId(null);
+      setPendingIds((ids) => ids.filter((id) => id !== optionId));
     }
   }
 
@@ -99,7 +112,7 @@ export function PollVoter({
           const day = formatDay(option.date);
           const pct = hasAnyVotes ? (option.voteCount / maxVotes) * 100 : 0;
           const isWinner = option.isWinning && hasAnyVotes;
-          const isPending = pendingId === option.id;
+          const isPending = pendingIds.includes(option.id);
 
           return (
             <button

@@ -601,12 +601,18 @@ export const TOOLS: ToolDefinition[] = [
       required: ["filmId"],
       additionalProperties: false,
     },
-    handler: (actor, args) =>
-      setAttendance(actor, reqNum(args, "filmId"), {
-        type: (str(args, "status") as "going" | "interested") ?? "going",
+    handler: (actor, args) => {
+      const status = str(args, "status") ?? "going";
+      // "not going" or "maybe" must not put someone on the list of who is coming.
+      if (status !== "going" && status !== "interested") {
+        throw new ServiceError("status must be going or interested; use attending: false to remove a mark", 400);
+      }
+      return setAttendance(actor, reqNum(args, "filmId"), {
+        type: status,
         attending: bool(args, "attending") ?? true,
         asUserRef: str(args, "asUser") ?? null,
-      }),
+      });
+    },
   },
   {
     name: "add_comment",

@@ -140,6 +140,12 @@ function CustomDatePicker({
     setIsOpen(false);
   };
 
+  const togglePicker = () => {
+    // Open on the month of the chosen day, also after another film was loaded into the form.
+    if (!isOpen) setViewDate(currentDate ?? new Date());
+    setIsOpen(!isOpen);
+  };
+
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation();
     onChange("");
@@ -152,10 +158,16 @@ function CustomDatePicker({
       </label>
       <div className="relative">
         <div
-          onClick={() => {
-            // Open on the month of the chosen day, also after another film was loaded into the form.
-            if (!isOpen) setViewDate(currentDate ?? new Date());
-            setIsOpen(!isOpen);
+          role="button"
+          tabIndex={0}
+          aria-expanded={isOpen}
+          aria-label={`${label}: ${value ? format(dayDate(value), "MMMM d, yyyy") : "select date"}`}
+          onClick={togglePicker}
+          onKeyDown={(e) => {
+            // The clear button inside has its own Enter.
+            if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+            e.preventDefault();
+            togglePicker();
           }}
           className={classNames(
             "flex w-full cursor-pointer items-center justify-between rounded-lg border bg-zinc-950 px-4 py-3 text-sm transition-all hover:bg-zinc-900",
@@ -1232,11 +1244,25 @@ export function MyFilmsClient({ initial }: { initial: InitialData }) {
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/avif"
                 className="hidden"
-                onChange={(e) =>
-                  setForm({ ...form, posterFile: e.target.files?.[0] || null })
-                }
+                // Emptied first: choosing the same file again after Cancel is otherwise no change.
+                onClick={(e) => {
+                  e.currentTarget.value = "";
+                }}
+                onChange={(e) => {
+                  const posterFile = e.target.files?.[0];
+                  if (posterFile) setForm({ ...form, posterFile });
+                }}
               />
             </label>
+            {form.posterFile && (
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, posterFile: null })}
+                className="min-h-11 text-xs text-zinc-500 underline underline-offset-4 hover:text-zinc-200"
+              >
+                Remove the chosen file
+              </button>
+            )}
           </div>
 
           <div className="flex gap-3 pt-2">

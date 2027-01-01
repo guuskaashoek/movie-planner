@@ -3,6 +3,7 @@ import { db } from "@/lib/db/client";
 import { films, attendees, boardSettings, pollOptions, pollVotes } from "@/lib/db/schema";
 import ical from "ical-generator";
 import { eq, inArray } from "drizzle-orm";
+import { publicBaseUrl } from "@/lib/films";
 import { signPosterUrl } from "@/lib/s3";
 import { attendeesByFilm } from "@/lib/film-batch";
 import { getPolls } from "@/lib/poll";
@@ -48,9 +49,13 @@ export async function GET(req: NextRequest) {
       },
     });
 
-  // Films the user is attending (non-poll "going")
+  // Calendar apps recognise an event by its id: without a fixed one every sync replaces them all.
+  const host = new URL(publicBaseUrl()).host;
+  const eventId = (kind: string, filmId: number) => `${kind}-${filmId}@${host}`;
+
+  // Films the user is going to or only liked. A liked film gives its release day and ticket sale, never a screening.
   const userAttendees = await db
-    .select({ filmId: attendees.filmId })
+    .select({ filmId: attendees.filmId, type: attendees.type })
     .from(attendees)
     .where(eq(attendees.userId, userSettings.userId));
 
@@ -75,7 +80,7 @@ export async function GET(req: NextRequest) {
   const userFilms = await db.select().from(films).where(inArray(films.id, filmIds));
   const attendeesOf = await attendeesByFilm(filmIds);
   const polls = await getPolls(userFilms, userSettings.userId);
-  const attendingFilmIds = new Set(userAttendees.map((a) => a.filmId));
+  const goingFilmIds = new Set(userAttendees.filter((a) => a.type === "going").map((a) => a.filmId));
 
   for (const film of userFilms) {
     // A ticket sale moment is worth its own reminder, whether or not the
@@ -86,6 +91,7 @@ export async function GET(req: NextRequest) {
       const saleEnd = saleTime ? shiftWallClock(film.ticketsOnSaleDate, saleTime, 30) : null;
 
       calendar.createEvent({
+        id: eventId("sale", film.id),
         start: saleTime
           ? wallClockDate(film.ticketsOnSaleDate, saleTime)
           : new Date(film.ticketsOnSaleDate),
@@ -117,12 +123,12 @@ export async function GET(req: NextRequest) {
       endTime = winner.endTime;
       attendeeList = winner.voters.map((v) => ({ name: v.name, email: v.email }));
     } else {
-      // Non-poll film: only include if the user is actually attending.
-      if (!attendingFilmIds.has(film.id)) continue;
+      // Without a poll a planned screening is only for who is going.
+      if (film.date && !goingFilmIds.has(film.id)) continue;
       date = film.date;
       startTime = film.startTime;
       endTime = film.endTime;
-      attendeeList = attendeesOf(film.id);
+      attendeeList = attendeesOf(film.id, "going");
     }
 
     // Determine the event date: Screening/poll Date > Release Date
@@ -169,6 +175,7 @@ export async function GET(req: NextRequest) {
     }
 
     calendar.createEvent({
+      id: eventId("film", film.id),
       start,
       end: end || undefined,
       allDay,
@@ -185,6 +192,7 @@ export async function GET(req: NextRequest) {
     if (bothPresent && !allDay && date && startTime) {
       const reminder = shiftWallClock(date, startTime, -30);
       calendar.createEvent({
+        id: eventId("grapes", film.id),
         start: wallClockDate(reminder.date, reminder.time),
         end: wallClockDate(date, startTime),
         summary: "Niet de druiven vergeten!",
